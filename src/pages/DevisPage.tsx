@@ -7,14 +7,16 @@ import { formatEuros, formatDate } from '@/lib/utils'
 import { Link } from 'react-router-dom'
 import type { Devis, Client } from '@/types/database'
 import {
-  Plus, Search, Zap, FileText,
+  Plus, FileText, Sparkles, ScrollText, ChevronDown, Lock, Clock, CheckCircle2, TrendingUp,
   ArrowRight, Copy, Eye, Pencil, Download, Loader2, Archive, PenTool, Link2
 } from 'lucide-react'
+import { PageHeader, StatTile, StatusTabs, SearchField, ClientAvatar, IconAction, EmptyState, ListSkeleton, SURFACE, normalizeText } from '@/components/ui/DocList'
+import { cn } from '@/lib/utils'
 import PrintModal from '@/components/pdf/PrintModal'
 import DevisModal, { type LigneForm, type DevisFormData } from '@/components/devis/DevisModal'
-import Select from '@/components/ui/Select'
 import toast from 'react-hot-toast'
 import { DEMO_DEVIS } from '@/lib/mockData'
+import { useOpenOnNouveau } from '@/lib/useOpenOnNouveau'
 import { useDocumentDownload } from '@/lib/useDocumentDownload'
 import { useMonthArchive } from '@/lib/useMonthArchive'
 
@@ -22,7 +24,7 @@ const IS_DEMO = import.meta.env.VITE_DEMO_MODE === 'true'
 
 export default function DevisPage() {
   const { user } = useAuth()
-  const { isActive: isSubscribed } = useSubscription()
+  const { isActive: isSubscribed, loading: subLoading } = useSubscription()
   const qc = useQueryClient()
   const { download, downloadingId, sendByEmail } = useDocumentDownload()
   const { exportMonth, isExporting } = useMonthArchive()
@@ -233,22 +235,24 @@ export default function DevisPage() {
 
   // ── Helpers ──────────────────────────────────────────────────
   const openNew = () => { setEditingDevis(null); setShowModal(true) }
+  useOpenOnNouveau(openNew, { ready: !subLoading, allowed: isSubscribed, deniedMessage: 'Abonnement requis pour créer un devis' })
   const closeModal = () => { setShowModal(false); setEditingDevis(null) }
 
+  const q = normalizeText(search.trim())
   const filtered = devisList.filter(d => {
-    const matchSearch = d.numero.includes(search) ||
-      (d.clients as Client | undefined)?.nom?.toLowerCase().includes(search.toLowerCase())
+    const client = d.clients as Client | undefined
+    const matchSearch = !q || normalizeText(`${d.numero} ${client?.nom ?? ''} ${client?.nom_entreprise ?? ''} ${d.titre ?? ''}`).includes(q)
     const matchStatut = filterStatut === 'tous' || d.statut === filterStatut
     return matchSearch && matchStatut
   })
 
-  const STATUT_CONFIG: Record<string, { label: string; cls: string }> = {
-    en_attente: { label: 'En attente', cls: 'badge-amber' },
-    accepte:    { label: 'Accepté',    cls: 'badge-green' },
-    refuse:     { label: 'Refusé',     cls: 'badge-red' },
-    expire:     { label: 'Expiré',     cls: 'badge-gray' },
-    facture:    { label: 'Facturé',    cls: 'badge-blue' },
-    signe:      { label: 'Signé ✓',    cls: 'badge-green' },
+  const STATUT_CONFIG: Record<string, { label: string; pill: string; dot: string }> = {
+    en_attente: { label: 'En attente', pill: 'text-amber-700 bg-amber-50 ring-amber-200',       dot: 'bg-amber-400' },
+    accepte:    { label: 'Accepté',    pill: 'text-emerald-700 bg-emerald-50 ring-emerald-200', dot: 'bg-emerald-500' },
+    signe:      { label: 'Signé',      pill: 'text-emerald-700 bg-emerald-50 ring-emerald-200', dot: 'bg-emerald-500' },
+    facture:    { label: 'Facturé',    pill: 'text-sky-700 bg-sky-50 ring-sky-200',             dot: 'bg-sky-500' },
+    refuse:     { label: 'Refusé',     pill: 'text-rose-700 bg-rose-50 ring-rose-200',          dot: 'bg-rose-400' },
+    expire:     { label: 'Expiré',     pill: 'text-slate-500 bg-slate-100 ring-slate-200',      dot: 'bg-slate-300' },
   }
 
   const copierLienSignature = (d: Devis) => {
@@ -257,30 +261,104 @@ export default function DevisPage() {
     toast.success('Lien de signature copié')
   }
 
+  const count = (s: string) => devisList.filter(d => d.statut === s).length
+  const sum = (s: string) => devisList.filter(d => d.statut === s).reduce((t, d) => t + d.montant_total, 0)
+  const signes = count('accepte') + count('signe') + count('facture')
+  const conclus = signes + count('refuse')
+  const tauxSignature = conclus > 0 ? Math.round((signes / conclus) * 100) : 0
+
+  const StatusSelect = ({ d }: { d: Devis }) => {
+    const cfg = STATUT_CONFIG[d.statut] ?? STATUT_CONFIG.expire
+    if (d.signature_activee) {
+      return (
+        <span
+          className={cn('inline-flex items-center gap-1.5 px-2 py-1 rounded-full ring-1 text-[11px] font-bold whitespace-nowrap', cfg.pill)}
+          title={d.statut === 'signe' && d.signature_nom_signataire
+            ? `Signé par ${d.signature_nom_signataire}${d.signature_date ? ' le ' + formatDate(d.signature_date) : ''}`
+            : 'Signature électronique activée — le statut se met à jour automatiquement'}
+        >
+          <PenTool size={11} />
+          {d.statut === 'en_attente' ? 'En attente de signature' : cfg.label}
+        </span>
+      )
+    }
+    return (
+      <span className={cn('relative inline-flex items-center gap-1.5 pl-2 pr-6 py-1 rounded-full ring-1 text-[11px] font-bold', cfg.pill, !isSubscribed && 'opacity-60')}>
+        <span className={cn('w-1.5 h-1.5 rounded-full', cfg.dot)} />
+        {cfg.label}
+        <ChevronDown size={12} className="absolute right-1.5 opacity-60" />
+        <select
+          value={d.statut}
+          disabled={!isSubscribed}
+          onClick={e => e.stopPropagation()}
+          onChange={e => updateStatut.mutate({ id: d.id, statut: e.target.value })}
+          aria-label={`Statut du devis ${d.numero}`}
+          className="absolute inset-0 opacity-0 cursor-pointer disabled:cursor-not-allowed"
+        >
+          {Object.entries(STATUT_CONFIG).filter(([k]) => k !== 'signe').map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+        </select>
+      </span>
+    )
+  }
+
+  const Actions = ({ d }: { d: Devis }) => (
+    <div className="flex items-center gap-0.5">
+      <IconAction title={isSubscribed ? 'Modifier' : 'Abonnement requis'} disabled={!isSubscribed} tone="indigo"
+        onClick={() => { setEditingDevis(d); setShowModal(true) }}>
+        <Pencil size={15} />
+      </IconAction>
+      <IconAction title="Aperçu PDF" tone="indigo" onClick={() => setPrintDoc(d)}>
+        <Eye size={15} />
+      </IconAction>
+      {d.signature_activee && (
+        <IconAction title="Copier le lien de signature" tone="indigo" onClick={() => copierLienSignature(d)}>
+          <Link2 size={15} />
+        </IconAction>
+      )}
+      <IconAction title="Télécharger le PDF" tone="emerald" disabled={downloadingId === d.id} onClick={() => download(d, 'devis')}>
+        {downloadingId === d.id ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
+      </IconAction>
+      <IconAction title={isSubscribed ? 'Dupliquer' : 'Abonnement requis'} disabled={dupliquerDevis.isPending || !isSubscribed}
+        onClick={() => { if (confirm(`Dupliquer le devis ${d.numero} ?`)) dupliquerDevis.mutate(d) }}>
+        <Copy size={14} />
+      </IconAction>
+    </div>
+  )
+
+  const FacturerButton = ({ d, full }: { d: Devis; full?: boolean }) => (
+    <button
+      title={isSubscribed ? 'Convertir en facture' : 'Abonnement requis'}
+      disabled={d.statut === 'refuse' || d.statut === 'expire' || d.statut === 'facture' || convertirEnFacture.isPending || !isSubscribed}
+      onClick={e => { e.stopPropagation(); if (confirm(`Convertir ${d.numero} en facture ?`)) convertirEnFacture.mutate(d.id) }}
+      className={cn(
+        'inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all',
+        'text-white bg-slate-900 hover:bg-emerald-600 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed',
+        full && 'flex-1 py-2'
+      )}
+    >
+      Facturer <ArrowRight size={13} />
+    </button>
+  )
+
   return (
     <div className="max-w-6xl mx-auto space-y-6">
-      {/* ── Header ─────────────────────────────────────────── */}
-      <div className="flex flex-col sm:flex-row sm:items-center gap-4">
-        <div className="flex-1">
-          <h1 className="text-2xl font-bold text-slate-800">Devis</h1>
-          <p className="text-sm text-slate-500">{devisList.length} devis au total</p>
-        </div>
-        <div className="flex items-center gap-2">
+      <PageHeader title="Devis" eyebrow="Activité" icon={ScrollText} tone="indigo" subtitle={<>{devisList.length} devis · <span className="font-semibold text-amber-600">{formatEuros(sum('en_attente'))}</span> en attente de signature</>}>
+        <div className="flex items-center gap-1 p-1 rounded-xl bg-white ring-1 ring-slate-200/80">
           <input
             type="month"
             value={exportMonthValue}
             onChange={e => setExportMonthValue(e.target.value)}
-            className="input text-sm"
+            className="bg-transparent text-xs font-semibold text-slate-600 px-2 py-1.5 rounded-lg"
             title="Mois à exporter"
           />
           <button
             onClick={() => exportMonth(devisList, 'devis', exportMonthValue)}
             disabled={isExporting}
-            className="btn-secondary gap-2"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-50"
             title="Télécharger tous les devis du mois sélectionné dans un ZIP"
           >
-            {isExporting ? <Loader2 size={16} className="animate-spin" /> : <Archive size={16} />}
-            Exporter le mois
+            {isExporting ? <Loader2 size={14} className="animate-spin" /> : <Archive size={14} />}
+            Exporter
           </button>
         </div>
         <button
@@ -292,174 +370,125 @@ export default function DevisPage() {
         >
           <Plus size={16} /> Nouveau devis
         </button>
-      </div>
+      </PageHeader>
 
       {!isSubscribed && (
-        <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-          Abonnement inactif — la création et l'envoi de devis sont désactivés.{' '}
-          <Link to="/abonnement" className="font-semibold underline">S'abonner</Link>
+        <div className="flex items-center gap-3 rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-sm text-amber-900">
+          <Lock size={16} className="text-amber-600 flex-shrink-0" />
+          <p className="flex-1">Abonnement inactif : la création et l'envoi de devis sont désactivés.</p>
+          <Link to="/abonnement" className="font-bold text-amber-900 underline underline-offset-2">S'abonner</Link>
         </div>
       )}
 
-      {/* ── Filtres ────────────────────────────────────────── */}
-      <div className="flex flex-col sm:flex-row gap-3">
-        <div className="relative flex-1">
-          <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input value={search} onChange={e => setSearch(e.target.value)}
-            placeholder="Rechercher un devis ou un client…" className="input pl-10" />
-        </div>
-        <Select
-          value={filterStatut}
-          onChange={setFilterStatut}
-          className="sm:w-56"
-          options={[
-            { value: 'tous', label: 'Tous les statuts' },
-            { value: 'en_attente', label: 'En attente' },
-            { value: 'accepte', label: 'Accepté' },
-            { value: 'signe', label: 'Signé' },
-            { value: 'refuse', label: 'Refusé' },
-            { value: 'expire', label: 'Expiré' },
-            { value: 'facture', label: 'Facturé' },
-          ]}
-        />
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <StatTile label="En attente" value={formatEuros(sum('en_attente'))} hint={`${count('en_attente')} devis à faire signer`} tone="amber" icon={Clock}
+          onClick={() => setFilterStatut('en_attente')} active={filterStatut === 'en_attente'} />
+        <StatTile label="Signés" value={formatEuros(sum('accepte') + sum('signe') + sum('facture'))} hint={`${signes} devis acceptés ou signés`} tone="emerald" icon={CheckCircle2}
+          onClick={() => setFilterStatut('accepte')} active={filterStatut === 'accepte'} />
+        <StatTile label="Taux de signature" value={`${tauxSignature} %`} hint={`${conclus} devis conclus`} tone="indigo" icon={TrendingUp} />
+        <StatTile label="Total proposé" value={formatEuros(devisList.reduce((t, d) => t + d.montant_total, 0))} hint="Tous statuts confondus" tone="slate" icon={FileText}
+          onClick={() => setFilterStatut('tous')} active={filterStatut === 'tous'} />
       </div>
 
-      {/* ── Table ─────────────────────────────────────────── */}
+      <div className="flex flex-col xl:flex-row gap-3 xl:items-center">
+        <StatusTabs
+          value={filterStatut}
+          onChange={setFilterStatut}
+          tabs={[
+            { key: 'tous',       label: 'Tous',       count: devisList.length },
+            { key: 'en_attente', label: 'En attente', count: count('en_attente'), dot: 'bg-amber-400' },
+            { key: 'accepte',    label: 'Acceptés',   count: count('accepte'),    dot: 'bg-emerald-500' },
+            { key: 'signe',      label: 'Signés',     count: count('signe'),      dot: 'bg-emerald-600' },
+            { key: 'facture',    label: 'Facturés',   count: count('facture'),    dot: 'bg-sky-500' },
+            { key: 'refuse',     label: 'Refusés',    count: count('refuse'),     dot: 'bg-rose-400' },
+            { key: 'expire',     label: 'Expirés',    count: count('expire'),     dot: 'bg-slate-300' },
+          ]}
+        />
+        <SearchField value={search} onChange={setSearch} placeholder="Rechercher un numéro, un client, un titre…" />
+      </div>
+
       {isLoading ? (
-        <div className="card animate-pulse h-64" />
+        <ListSkeleton />
       ) : filtered.length === 0 ? (
-        <div className="card text-center py-16">
-          <FileText size={48} className="mx-auto text-slate-200 mb-4" />
-          <p className="font-semibold text-slate-500">Aucun devis trouvé</p>
-          <p className="text-sm text-slate-400 mt-1">Créez votre premier devis avec l'IA.</p>
-        </div>
+        <EmptyState
+          icon={FileText}
+          title={search || filterStatut !== 'tous' ? 'Aucun devis ne correspond' : 'Aucun devis pour l\'instant'}
+          text={search || filterStatut !== 'tous' ? 'Essayez un autre filtre ou une autre recherche.' : 'Créez votre premier devis en quelques secondes.'}
+          action={!search && filterStatut === 'tous' && isSubscribed
+            ? <button onClick={openNew} className="btn-primary"><Plus size={16} /> Nouveau devis</button>
+            : undefined}
+        />
       ) : (
-        <div className="table-wrapper">
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Numéro</th>
-                <th>Client</th>
-                <th>Date</th>
-                <th>Montant</th>
-                <th>Statut</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
+        <>
+          {/* Mobile : cartes */}
+          <div className="lg:hidden grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {filtered.map(d => {
+              const client = d.clients as Client | undefined
+              const nom = client?.nom_entreprise || client?.nom || '—'
+              return (
+                <div key={d.id} className={cn('rounded-2xl p-4', SURFACE)}>
+                  <div className="flex items-start gap-3">
+                    <ClientAvatar name={nom} />
+                    <div className="flex-1 min-w-0">
+                      <p className="font-bold text-slate-900 truncate">{nom}</p>
+                      <p className="text-xs text-slate-500 truncate flex items-center gap-1">
+                        {d.numero}{d.genere_par_ia && <Sparkles size={11} className="text-indigo-400" />}{d.signature_activee && <PenTool size={11} className="text-violet-500" />} · {formatDate(d.date_creation)}
+                      </p>
+                      {d.titre && <p className="text-xs text-slate-400 truncate mt-0.5">{d.titre}</p>}
+                    </div>
+                    <p className="text-base font-extrabold text-slate-900 tabular-nums whitespace-nowrap">{formatEuros(d.montant_total)}</p>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 mt-3 pt-3 border-t border-slate-100">
+                    {StatusSelect({ d })}
+                    {Actions({ d })}
+                  </div>
+                  {(d.statut === 'accepte' || d.statut === 'signe') && <div className="mt-3 flex">{FacturerButton({ d, full: true })}</div>}
+                </div>
+              )
+            })}
+          </div>
+
+          {/* Desktop : tableau */}
+          <div className={cn('hidden lg:block rounded-2xl overflow-hidden', SURFACE)}>
+            <div className="grid grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.1fr)_auto] gap-4 px-5 py-3 bg-slate-50/70 border-b border-slate-100 text-[11px] font-bold uppercase tracking-[0.1em] text-slate-400">
+              <span>Client</span><span>Date</span><span className="text-right">Montant</span><span>Statut</span><span className="w-[264px] text-right">Actions</span>
+            </div>
+            <div className="divide-y divide-slate-100">
               {filtered.map(d => {
-                const cfg = STATUT_CONFIG[d.statut]
                 const client = d.clients as Client | undefined
+                const nom = client?.nom_entreprise || client?.nom || '—'
                 return (
-                  <tr key={d.id}>
-                    <td>
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-brand-700">{d.numero}</span>
-                        {d.genere_par_ia && (
-                          <Zap size={11} className="text-amber-400" />
-                        )}
-                        {d.signature_activee && (
-                          <PenTool size={11} className="text-violet-500" />
-                        )}
+                  <div key={d.id} className="group grid grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.1fr)_auto] gap-4 items-center px-5 py-3.5 hover:bg-indigo-50/30 transition-colors">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <ClientAvatar name={nom} />
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-slate-900 truncate">{nom}</p>
+                        <p className="text-xs text-slate-500 truncate flex items-center gap-1">
+                          <span className="font-semibold text-indigo-600">{d.numero}</span>
+                          {d.genere_par_ia && <Sparkles size={11} className="text-indigo-400" />}
+                          {d.signature_activee && <PenTool size={11} className="text-violet-500" />}
+                          {d.titre && <span className="truncate">· {d.titre}</span>}
+                        </p>
                       </div>
-                    </td>
-                    <td className="font-medium">{client?.nom ?? '—'}</td>
-                    <td className="text-slate-400">{formatDate(d.date_creation)}</td>
-                    <td className="font-bold">{formatEuros(d.montant_total)}</td>
-                    <td>
-                      {d.signature_activee ? (
-                        <span
-                          className={`${cfg.cls} badge font-semibold text-xs`}
-                          title={
-                            d.statut === 'signe' && d.signature_nom_signataire
-                              ? `Signé par ${d.signature_nom_signataire}${d.signature_date ? ' le ' + formatDate(d.signature_date) : ''}`
-                              : 'Signature électronique activée — le statut se met à jour automatiquement'
-                          }
-                        >
-                          {d.statut === 'en_attente' ? 'En attente de signature' : cfg.label}
-                        </span>
-                      ) : (
-                        <select
-                          value={d.statut}
-                          disabled={!isSubscribed}
-                          onChange={e => updateStatut.mutate({ id: d.id, statut: e.target.value })}
-                          className={`${cfg.cls} badge border-0 bg-transparent font-semibold text-xs ${isSubscribed ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'}`}
-                        >
-                          {Object.entries(STATUT_CONFIG).filter(([k]) => k !== 'signe').map(([k, v]) => (
-                            <option key={k} value={k}>{v.label}</option>
-                          ))}
-                        </select>
-                      )}
-                    </td>
-                    <td>
-                      <div className="flex items-center gap-1">
-                        {d.signature_activee && (
-                          <button
-                            title="Copier le lien de signature"
-                            onClick={() => copierLienSignature(d)}
-                            className="btn-icon btn-ghost btn-sm text-violet-600 hover:bg-violet-50"
-                          >
-                            <Link2 size={14} />
-                          </button>
-                        )}
-                        <button
-                          title={isSubscribed ? 'Modifier' : 'Abonnement requis'}
-                          disabled={!isSubscribed}
-                          onClick={() => { setEditingDevis(d); setShowModal(true) }}
-                          className="btn-icon btn-ghost btn-sm text-blue-600 hover:bg-blue-50 disabled:opacity-30"
-                        >
-                          <Pencil size={14} />
-                        </button>
-                        <button
-                          title="Aperçu PDF"
-                          onClick={() => setPrintDoc(d)}
-                          className="btn-icon btn-ghost btn-sm text-brand-600 hover:bg-brand-50"
-                        >
-                          <Eye size={14} />
-                        </button>
-                        <button
-                          title="Télécharger le PDF"
-                          disabled={downloadingId === d.id}
-                          onClick={() => download(d, 'devis')}
-                          className="btn-icon btn-ghost btn-sm text-emerald-600 hover:bg-emerald-50 disabled:opacity-30"
-                        >
-                          {downloadingId === d.id ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-                        </button>
-                        <button
-                          title={isSubscribed ? 'Convertir en facture' : 'Abonnement requis'}
-                          disabled={d.statut === 'refuse' || d.statut === 'expire' || convertirEnFacture.isPending || !isSubscribed}
-                          onClick={() => {
-                            if (confirm(`Convertir ${d.numero} en facture ?`)) {
-                              convertirEnFacture.mutate(d.id)
-                            }
-                          }}
-                          className="btn-sm btn bg-emerald-50 text-emerald-700 hover:bg-emerald-100 disabled:opacity-30"
-                        >
-                          <ArrowRight size={12} /> Facturer
-                        </button>
-                        <button
-                          title={isSubscribed ? 'Dupliquer' : 'Abonnement requis'}
-                          className="btn-icon btn-ghost btn-sm disabled:opacity-30"
-                          disabled={dupliquerDevis.isPending || !isSubscribed}
-                          onClick={() => {
-                            if (confirm(`Dupliquer le devis ${d.numero} ?`)) {
-                              dupliquerDevis.mutate(d)
-                            }
-                          }}
-                        >
-                          <Copy size={13} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
+                    </div>
+                    <div className="text-sm text-slate-500">
+                      {formatDate(d.date_creation)}
+                      {d.date_validite && <p className="text-[11px] text-slate-400">valide → {formatDate(d.date_validite)}</p>}
+                    </div>
+                    <p className="text-sm font-extrabold text-slate-900 tabular-nums text-right">{formatEuros(d.montant_total)}</p>
+                    <div>{StatusSelect({ d })}</div>
+                    <div className="w-[264px] flex items-center justify-end gap-2">
+                      <div className="opacity-60 group-hover:opacity-100 transition-opacity">{Actions({ d })}</div>
+                      {FacturerButton({ d })}
+                    </div>
+                  </div>
                 )
               })}
-            </tbody>
-          </table>
-        </div>
+            </div>
+          </div>
+        </>
       )}
 
-      {/* ── Modal PDF ────────────────────────────────────────── */}
       {printDoc && (
         <PrintModal
           document={printDoc}
@@ -468,7 +497,6 @@ export default function DevisPage() {
         />
       )}
 
-      {/* ── Modal création/édition ──────────────────────────── */}
       {showModal && (
         <DevisModal
           editingDevis={editingDevis}

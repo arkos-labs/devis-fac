@@ -7,14 +7,16 @@ import { formatEuros, formatDate } from '@/lib/utils'
 import { Link } from 'react-router-dom'
 import type { Facture, Client } from '@/types/database'
 import {
-  Plus, Search, Receipt, CheckCircle,
+  Plus, Receipt, CheckCircle, BadgeEuro, ShieldCheck, Lock, ChevronDown,
   AlertCircle, Clock, X, Eye, RotateCcw, Info, Download, Loader2, Archive
 } from 'lucide-react'
+import { PageHeader, StatTile, StatusTabs, SearchField, ClientAvatar, IconAction, EmptyState, ListSkeleton, SURFACE, normalizeText } from '@/components/ui/DocList'
 import toast from 'react-hot-toast'
 import PrintModal from '@/components/pdf/PrintModal'
 import FactureModal, { type LigneForm, type FactureFormData } from '@/components/factures/FactureModal'
 import Select from '@/components/ui/Select'
 import { DEMO_FACTURES } from '@/lib/mockData'
+import { useOpenOnNouveau } from '@/lib/useOpenOnNouveau'
 import { cn } from '@/lib/utils'
 import { useDocumentDownload } from '@/lib/useDocumentDownload'
 import { useMonthArchive } from '@/lib/useMonthArchive'
@@ -22,10 +24,10 @@ import { useMonthArchive } from '@/lib/useMonthArchive'
 const IS_DEMO = import.meta.env.VITE_DEMO_MODE === 'true'
 
 const STATUT_CONFIG: Record<string, { label: string; cls: string; icon: React.ElementType }> = {
-  en_attente: { label: 'En attente', cls: 'badge-amber', icon: Clock },
-  payee:      { label: 'Payée ✓',   cls: 'badge-green', icon: CheckCircle },
-  retard:     { label: 'En retard', cls: 'badge-red',    icon: AlertCircle },
-  annulee:    { label: 'Annulée',   cls: 'badge-gray',   icon: X },
+  en_attente: { label: 'En attente', cls: 'text-amber-700 bg-amber-50 ring-amber-200', icon: Clock },
+  payee:      { label: 'Payée',      cls: 'text-emerald-700 bg-emerald-50 ring-emerald-200', icon: CheckCircle },
+  retard:     { label: 'En retard', cls: 'text-rose-700 bg-rose-50 ring-rose-200', icon: AlertCircle },
+  annulee:    { label: 'Annulée',   cls: 'text-slate-500 bg-slate-100 ring-slate-200', icon: X },
 }
 
 const MOYENS = [
@@ -38,7 +40,7 @@ const MOYENS = [
 
 export default function FacturesPage() {
   const { user } = useAuth()
-  const { isActive: isSubscribed } = useSubscription()
+  const { isActive: isSubscribed, loading: subLoading } = useSubscription()
   const qc = useQueryClient()
   const { download, downloadingId, sendByEmail } = useDocumentDownload()
   const { exportMonth, isExporting } = useMonthArchive()
@@ -251,13 +253,14 @@ export default function FacturesPage() {
 
   // ── Helpers ──────────────────────────────────────────────────
   const openNew = () => { setEditingFacture(null); setShowModal(true) }
+  useOpenOnNouveau(openNew, { ready: !subLoading, allowed: isSubscribed, deniedMessage: 'Abonnement requis pour créer une facture' })
   const closeModal = () => { setShowModal(false); setEditingFacture(null) }
 
   // ── Filtres ──────────────────────────────────────────────────
+  const q = normalizeText(search.trim())
   const filtered = factures.filter(f => {
     const client = f.clients as Client | undefined
-    const matchSearch = f.numero.includes(search) ||
-      client?.nom?.toLowerCase().includes(search.toLowerCase())
+    const matchSearch = !q || normalizeText(`${f.numero} ${client?.nom ?? ''} ${client?.nom_entreprise ?? ''} ${f.titre ?? ''}`).includes(q)
     const matchStatut = filterStatut === 'tous' || f.statut === filterStatut
     return matchSearch && matchStatut
   })
@@ -268,38 +271,85 @@ export default function FacturesPage() {
   const totalPayees = factures
     .filter(f => f.statut === 'payee' && f.montant_total > 0)
     .reduce((s, f) => s + f.montant_total, 0)
+  const now = new Date()
+  const isOverdueF = (f: Facture) => f.statut === 'retard' || (f.statut === 'en_attente' && !!f.date_echeance && new Date(f.date_echeance) < now)
+  const enRetard = factures.filter(f => isOverdueF(f) && f.montant_total > 0)
+  const totalRetard = enRetard.reduce((s, f) => s + f.montant_total, 0)
+  const countStatut = (s: string) => factures.filter(f => f.statut === s).length
+
+  const FactureStatus = ({ f }: { f: Facture }) => {
+    const cfg = STATUT_CONFIG[f.statut] ?? STATUT_CONFIG.annulee
+    const Icon = cfg.icon
+    return (
+      <span className={cn('inline-flex items-center gap-1 px-2 py-1 rounded-full ring-1 text-[11px] font-bold whitespace-nowrap', cfg.cls)}>
+        <Icon size={11} /> {cfg.label}
+      </span>
+    )
+  }
+
+  const FactureActions = ({ f, isAvoir, isOverdue, mobile }: { f: Facture; isAvoir: boolean; isOverdue: boolean; mobile?: boolean }) => (
+    <div className={cn('flex items-center gap-1.5', mobile && 'flex-wrap')}>
+      <div className="flex items-center gap-0.5">
+        <IconAction title="Aperçu PDF" tone="indigo" onClick={() => setPrintDoc(f)}><Eye size={15} /></IconAction>
+        <IconAction title="Télécharger la facture (Factur-X)" tone="emerald" disabled={downloadingId === f.id} onClick={() => download(f, 'facture')}>
+          {downloadingId === f.id ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
+        </IconAction>
+        {f.statut !== 'annulee' && !isAvoir && (
+          <IconAction title={isSubscribed ? 'Rembourser (créer un avoir)' : 'Abonnement requis'} disabled={!isSubscribed} onClick={() => setAvoirTarget(f)}>
+            <RotateCcw size={14} />
+          </IconAction>
+        )}
+      </div>
+      {f.statut === 'en_attente' && isOverdue && (
+        <button
+          title={isSubscribed ? undefined : 'Abonnement requis'}
+          disabled={!isSubscribed}
+          onClick={() => markRetard.mutate(f.id)}
+          className="whitespace-nowrap px-2.5 py-1.5 rounded-lg text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 ring-1 ring-rose-200 disabled:opacity-30"
+        >
+          En retard
+        </button>
+      )}
+      {(f.statut === 'en_attente' || f.statut === 'retard') && !isAvoir && (
+        <button
+          title={isSubscribed ? undefined : 'Abonnement requis'}
+          disabled={!isSubscribed}
+          onClick={() => { setPayingFacture(f); setPayDate(new Date().toISOString().slice(0, 10)) }}
+          className={cn(
+            'whitespace-nowrap inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-slate-900 hover:bg-emerald-600 transition-colors disabled:opacity-30',
+            mobile && 'flex-1 py-2'
+          )}
+        >
+          <CheckCircle size={13} /> Encaisser
+        </button>
+      )}
+    </div>
+  )
 
   return (
     <div className="max-w-6xl mx-auto space-y-6">
 
-      {/* ── Header ─────────────────────────────────────────── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-800">Factures</h1>
-          <p className="text-sm text-slate-500">{factures.filter(f => f.montant_total > 0).length} facture(s)</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
+      <PageHeader title="Factures" eyebrow="Activité" icon={BadgeEuro} tone="emerald" subtitle={<>{factures.filter(f => f.montant_total > 0).length} facture(s) · <span className="font-semibold text-emerald-600">{formatEuros(totalPayees)}</span> encaissés</>}>
+        <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 bg-emerald-50 ring-1 ring-emerald-200 px-2.5 py-1.5 rounded-full">
+          <ShieldCheck size={13} /> Conforme anti-fraude
+        </span>
+        <div className="flex items-center gap-1 p-1 rounded-xl bg-white ring-1 ring-slate-200/80">
           <input
             type="month"
             value={exportMonthValue}
             onChange={e => setExportMonthValue(e.target.value)}
-            className="input text-sm"
+            className="bg-transparent text-xs font-semibold text-slate-600 px-2 py-1.5 rounded-lg"
             title="Mois à exporter"
           />
           <button
             onClick={() => exportMonth(factures, 'facture', exportMonthValue)}
             disabled={isExporting}
-            className="btn-secondary gap-2"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-50"
             title="Télécharger toutes les factures du mois sélectionné dans un ZIP"
           >
-            {isExporting ? <Loader2 size={16} className="animate-spin" /> : <Archive size={16} />}
-            Exporter le mois
+            {isExporting ? <Loader2 size={14} className="animate-spin" /> : <Archive size={14} />}
+            Exporter
           </button>
-          {/* Mention conformité */}
-          <div className="flex items-center gap-1.5 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-full">
-            <CheckCircle size={12} />
-            Conforme loi anti-fraude
-          </div>
         </div>
         <button
           id="add-facture-btn"
@@ -310,189 +360,150 @@ export default function FacturesPage() {
         >
           <Plus size={16} /> Nouvelle facture
         </button>
-      </div>
+      </PageHeader>
 
       {!isSubscribed && (
-        <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-          Abonnement inactif — la création et l'envoi de factures sont désactivés.{' '}
-          <Link to="/abonnement" className="font-semibold underline">S'abonner</Link>
+        <div className="flex items-center gap-3 rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-sm text-amber-900">
+          <Lock size={16} className="text-amber-600 flex-shrink-0" />
+          <p className="flex-1">Abonnement inactif : la création et l'envoi de factures sont désactivés.</p>
+          <Link to="/abonnement" className="font-bold text-amber-900 underline underline-offset-2">S'abonner</Link>
         </div>
       )}
 
-      {/* ── Résumé financier ────────────────────────────────── */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div className="card border-l-4 border-l-amber-400">
-          <p className="text-xs font-semibold text-slate-400 uppercase tracking-wide mb-1 flex items-center gap-1">
-            <Clock size={12} /> À encaisser
-          </p>
-          <p className="text-2xl font-bold text-amber-600">{formatEuros(totalEnAttente)}</p>
-        </div>
-        <div className="card border-l-4 border-l-emerald-400">
-          <p className="text-xs font-semibold text-slate-400 uppercase tracking-wide mb-1 flex items-center gap-1">
-            <CheckCircle size={12} /> Encaissé
-          </p>
-          <p className="text-2xl font-bold text-emerald-600">{formatEuros(totalPayees)}</p>
+      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
+        <StatTile label="À encaisser" value={formatEuros(totalEnAttente)} hint={`${countStatut('en_attente') + countStatut('retard')} facture(s) ouvertes`} tone="amber" icon={Clock}
+          onClick={() => setFilterStatut('en_attente')} active={filterStatut === 'en_attente'} />
+        <StatTile label="Encaissé" value={formatEuros(totalPayees)} hint={`${countStatut('payee')} facture(s) payées`} tone="emerald" icon={CheckCircle}
+          onClick={() => setFilterStatut('payee')} active={filterStatut === 'payee'} />
+        <div className="col-span-2 lg:col-span-1">
+          <StatTile label="En retard" value={formatEuros(totalRetard)} hint={enRetard.length ? `${enRetard.length} facture(s) échue(s)` : 'Aucun retard'} tone={enRetard.length ? 'rose' : 'slate'} icon={AlertCircle}
+            onClick={() => setFilterStatut('retard')} active={filterStatut === 'retard'} />
         </div>
       </div>
 
-      {/* ── Bandeau légal ───────────────────────────────────── */}
-      <div className="flex items-start gap-3 px-4 py-3 rounded-2xl bg-blue-50 border border-blue-200">
-        <Info size={15} className="text-blue-500 flex-shrink-0 mt-0.5" />
-        <p className="text-xs text-blue-700 leading-relaxed">
-          <strong>Inaltérabilité :</strong> les factures émises ne peuvent pas être modifiées ni supprimées (loi anti-fraude TVA 2018).
-          Pour corriger une erreur, utilisez le bouton <strong>Rembourser</strong> — cela génère une facture d'annulation en négatif et crée automatiquement un nouveau numéro séquentiel.
+      <details className="group rounded-2xl bg-indigo-50/50 ring-1 ring-indigo-100 [&_summary::-webkit-details-marker]:hidden">
+        <summary className="flex items-center gap-2.5 px-4 py-3 cursor-pointer select-none">
+          <Info size={15} className="text-indigo-500 flex-shrink-0" />
+          <span className="text-xs font-semibold text-indigo-900 flex-1">Pourquoi une facture ne peut pas être modifiée ni supprimée ?</span>
+          <ChevronDown size={15} className="text-indigo-400 transition-transform group-open:rotate-180" />
+        </summary>
+        <p className="px-4 pb-3 -mt-1 text-xs text-indigo-800/80 leading-relaxed">
+          <strong>Inaltérabilité :</strong> la loi anti-fraude TVA (2018) interdit de modifier ou supprimer une facture émise.
+          Pour corriger une erreur, utilisez <strong>Rembourser</strong> : une facture d'annulation en négatif (avoir) est créée avec un nouveau numéro, et les deux restent dans l'historique.
         </p>
-      </div>
+      </details>
 
-      {/* ── Filtres ────────────────────────────────────────── */}
-      <div className="flex flex-col sm:flex-row gap-3">
-        <div className="relative flex-1">
-          <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input value={search} onChange={e => setSearch(e.target.value)}
-            placeholder="Rechercher une facture ou un client…" className="input pl-10" />
-        </div>
-        <Select
+      <div className="flex flex-col xl:flex-row gap-3 xl:items-center">
+        <StatusTabs
           value={filterStatut}
           onChange={setFilterStatut}
-          className="sm:w-56"
-          options={[
-            { value: 'tous', label: 'Tous les statuts' },
-            { value: 'en_attente', label: 'En attente' },
-            { value: 'payee', label: 'Payées' },
-            { value: 'retard', label: 'En retard' },
-            { value: 'annulee', label: 'Annulées / Avoirs' },
+          tabs={[
+            { key: 'tous',       label: 'Toutes',     count: factures.length },
+            { key: 'en_attente', label: 'En attente', count: countStatut('en_attente'), dot: 'bg-amber-400' },
+            { key: 'retard',     label: 'En retard',  count: countStatut('retard'),     dot: 'bg-rose-500' },
+            { key: 'payee',      label: 'Payées',     count: countStatut('payee'),      dot: 'bg-emerald-500' },
+            { key: 'annulee',    label: 'Annulées',   count: countStatut('annulee'),    dot: 'bg-slate-300' },
           ]}
         />
+        <SearchField value={search} onChange={setSearch} placeholder="Rechercher un numéro, un client, un titre…" />
       </div>
 
-      {/* ── Table ─────────────────────────────────────────── */}
       {isLoading ? (
-        <div className="card animate-pulse h-64" />
+        <ListSkeleton />
       ) : filtered.length === 0 ? (
-        <div className="card text-center py-16">
-          <Receipt size={48} className="mx-auto text-slate-200 mb-4" />
-          <p className="font-semibold text-slate-500">Aucune facture trouvée</p>
-          <p className="text-sm text-slate-400 mt-1">Convertissez un devis accepté en facture.</p>
-        </div>
+        <EmptyState
+          icon={Receipt}
+          title={search || filterStatut !== 'tous' ? 'Aucune facture ne correspond' : 'Aucune facture pour l\'instant'}
+          text={search || filterStatut !== 'tous' ? 'Essayez un autre filtre ou une autre recherche.' : 'Créez une facture ou convertissez un devis accepté.'}
+          action={!search && filterStatut === 'tous' && isSubscribed
+            ? <button onClick={openNew} className="btn-primary"><Plus size={16} /> Nouvelle facture</button>
+            : undefined}
+        />
       ) : (
-        <div className="table-wrapper">
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Numéro</th>
-                <th>Client</th>
-                <th>Émise le</th>
-                <th>Échéance</th>
-                <th>Montant</th>
-                <th>Statut</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
+        <>
+          {/* Mobile : cartes */}
+          <div className="lg:hidden grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {filtered.map(f => {
+              const client = f.clients as Client | undefined
+              const nom = client?.nom_entreprise || client?.nom || '—'
+              const isAvoir = f.avoir_de_facture_id != null
+              const isOverdue = f.statut === 'en_attente' && !!f.date_echeance && new Date(f.date_echeance) < now
+              return (
+                <div key={f.id} className={cn('rounded-2xl p-4', SURFACE, isOverdue && 'ring-1 ring-rose-200', isAvoir && 'bg-violet-50/40')}>
+                  <div className="flex items-start gap-3">
+                    <ClientAvatar name={nom} />
+                    <div className="flex-1 min-w-0">
+                      <p className="font-bold text-slate-900 truncate">{nom}</p>
+                      <p className="text-xs text-slate-500 truncate">{f.numero} · {formatDate(f.date_creation)}</p>
+                      {f.date_echeance && (
+                        <p className={cn('text-xs mt-0.5', isOverdue ? 'text-rose-600 font-bold' : 'text-slate-400')}>
+                          {isOverdue ? 'Échue le ' : 'Échéance '}{formatDate(f.date_echeance)}
+                        </p>
+                      )}
+                    </div>
+                    <div className="text-right">
+                      <p className={cn('text-base font-extrabold tabular-nums whitespace-nowrap', f.montant_total < 0 ? 'text-violet-700' : 'text-slate-900')}>{formatEuros(f.montant_total)}</p>
+                      <div className="mt-1">{FactureStatus({ f })}</div>
+                    </div>
+                  </div>
+                  {isAvoir && (
+                    <p className="mt-2 text-xs font-semibold text-violet-600">Avoir · annule {factures.find(x => x.id === f.avoir_de_facture_id)?.numero ?? '—'}</p>
+                  )}
+                  <div className="mt-3 pt-3 border-t border-slate-100">
+                    {FactureActions({ f, isAvoir, isOverdue, mobile: true })}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+
+          {/* Desktop : tableau */}
+          <div className={cn('hidden lg:block rounded-2xl overflow-hidden', SURFACE)}>
+            <div className="grid grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] gap-4 px-5 py-3 bg-slate-50/70 border-b border-slate-100 text-[11px] font-bold uppercase tracking-[0.1em] text-slate-400">
+              <span>Client</span><span>Échéance</span><span className="text-right">Montant</span><span>Statut</span><span className="w-[264px] text-right">Actions</span>
+            </div>
+            <div className="divide-y divide-slate-100">
               {filtered.map(f => {
-                const client   = f.clients as Client | undefined
-                const cfg      = STATUT_CONFIG[f.statut]
-                const StatusIcon = cfg.icon
-                const isAvoir  = f.avoir_de_facture_id != null
-                const isOverdue = f.statut === 'en_attente' &&
-                  f.date_echeance && new Date(f.date_echeance) < new Date()
-
+                const client = f.clients as Client | undefined
+                const nom = client?.nom_entreprise || client?.nom || '—'
+                const isAvoir = f.avoir_de_facture_id != null
+                const isOverdue = f.statut === 'en_attente' && !!f.date_echeance && new Date(f.date_echeance) < now
                 return (
-                  <tr key={f.id} className={cn(
-                    isOverdue && 'bg-red-50/40',
-                    isAvoir   && 'bg-violet-50/30'
+                  <div key={f.id} className={cn(
+                    'group grid grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] gap-4 items-center px-5 py-3.5 transition-colors',
+                    isOverdue ? 'bg-rose-50/40 hover:bg-rose-50/70' : isAvoir ? 'bg-violet-50/30 hover:bg-violet-50/60' : 'hover:bg-indigo-50/30'
                   )}>
-                    <td>
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-brand-700">{f.numero}</span>
+                    <div className="flex items-center gap-3 min-w-0">
+                      <ClientAvatar name={nom} />
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-slate-900 truncate">{nom}</p>
+                        <p className="text-xs text-slate-500 truncate">
+                          <span className="font-semibold text-indigo-600">{f.numero}</span>
+                          <span> · émise le {formatDate(f.date_creation)}</span>
+                          {f.devis_id && (f.devis as { numero?: string } | null)?.numero && <span> · via {(f.devis as { numero?: string }).numero}</span>}
+                        </p>
                         {isAvoir && (
-                          <span className="badge badge-purple text-[10px]">REMBOURSÉ</span>
+                          <p className="text-[11px] font-semibold text-violet-600">Avoir · annule {factures.find(x => x.id === f.avoir_de_facture_id)?.numero ?? '—'}</p>
                         )}
                       </div>
-                      {f.devis_id && (
-                        <p className="text-xs text-slate-400">
-                          Via {(f.devis as { numero?: string } | null)?.numero}
-                        </p>
-                      )}
-                      {isAvoir && (
-                        <p className="text-xs text-violet-500">
-                          Annule {factures.find(x => x.id === f.avoir_de_facture_id)?.numero ?? '—'}
-                        </p>
-                      )}
-                    </td>
-                    <td className="font-medium">{client?.nom ?? '—'}</td>
-                    <td className="text-slate-400">{formatDate(f.date_creation)}</td>
-                    <td className={isOverdue ? 'text-red-500 font-semibold' : 'text-slate-400'}>
+                    </div>
+                    <div className={cn('text-sm', isOverdue ? 'text-rose-600 font-bold' : 'text-slate-500')}>
                       {f.date_echeance ? formatDate(f.date_echeance) : '—'}
-                      {isOverdue && <span className="block text-[10px] text-red-400">⚠ Retard</span>}
-                    </td>
-                    <td className={cn('font-bold', f.montant_total < 0 && 'text-violet-700')}>
+                      {isOverdue && <p className="text-[11px] font-semibold">Échue</p>}
+                    </div>
+                    <p className={cn('text-sm font-extrabold tabular-nums text-right', f.montant_total < 0 ? 'text-violet-700' : 'text-slate-900')}>
                       {formatEuros(f.montant_total)}
-                    </td>
-                    <td>
-                      <span className={cn('badge', cfg.cls)}>
-                        <StatusIcon size={10} />
-                        {cfg.label}
-                      </span>
-                    </td>
-                    <td>
-                      <div className="flex items-center gap-1">
-                        {/* Aperçu PDF */}
-                        <button title="Aperçu PDF" onClick={() => setPrintDoc(f)}
-                          className="btn-icon btn-ghost btn-sm text-brand-600 hover:bg-brand-50">
-                          <Eye size={14} />
-                        </button>
-
-                        {/* Télécharger Factur-X */}
-                        <button
-                          title="Télécharger la facture (Factur-X)"
-                          disabled={downloadingId === f.id}
-                          onClick={() => download(f, 'facture')}
-                          className="btn-icon btn-ghost btn-sm text-emerald-600 hover:bg-emerald-50 disabled:opacity-30"
-                        >
-                          {downloadingId === f.id ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-                        </button>
-
-                        {/* Marquer payée */}
-                        {(f.statut === 'en_attente' || f.statut === 'retard') && !isAvoir && (
-                          <button
-                            title={isSubscribed ? undefined : 'Abonnement requis'}
-                            disabled={!isSubscribed}
-                            onClick={() => { setPayingFacture(f); setPayDate(new Date().toISOString().slice(0,10)) }}
-                            className="btn-sm btn bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border-0 gap-1 disabled:opacity-30">
-                            <CheckCircle size={11} /> Payée
-                          </button>
-                        )}
-
-                        {/* Marquer en retard */}
-                        {f.statut === 'en_attente' && isOverdue && (
-                          <button
-                            title={isSubscribed ? undefined : 'Abonnement requis'}
-                            disabled={!isSubscribed}
-                            onClick={() => markRetard.mutate(f.id)}
-                            className="btn-sm btn bg-red-50 text-red-600 hover:bg-red-100 border-0 text-[11px] disabled:opacity-30">
-                            Retard
-                          </button>
-                        )}
-
-                        {/* Créer un Avoir — remplace la suppression */}
-                        {f.statut !== 'annulee' && !isAvoir && (
-                          <button
-                            title={isSubscribed ? 'Créer un Avoir (annulation légale)' : 'Abonnement requis'}
-                            disabled={!isSubscribed}
-                            onClick={() => setAvoirTarget(f)}
-                            className="btn-sm btn bg-violet-50 text-violet-700 hover:bg-violet-100 border-0 gap-1 disabled:opacity-30">
-                            <RotateCcw size={11} /> Rembourser
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
+                    </p>
+                    <div>{FactureStatus({ f })}</div>
+                    <div className="w-[264px] flex justify-end">
+                      {FactureActions({ f, isAvoir, isOverdue })}
+                    </div>
+                  </div>
                 )
               })}
-            </tbody>
-          </table>
-        </div>
+            </div>
+          </div>
+        </>
       )}
 
       {/* ── Modal PDF ─────────────────────────────────────────── */}

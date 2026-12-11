@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/contexts/AuthContext'
@@ -21,54 +21,99 @@ import toast from 'react-hot-toast'
 
 const IS_DEMO = import.meta.env.VITE_DEMO_MODE === 'true'
 
+function useCountUp(target: number, duration = 1100) {
+  const [value, setValue] = useState(0)
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { setValue(target); return }
+    let raf = 0
+    const start = performance.now()
+    const tick = (now: number) => {
+      const t = Math.min((now - start) / duration, 1)
+      setValue(target * (1 - Math.pow(2, -10 * t)))
+      if (t < 1) raf = requestAnimationFrame(tick)
+      else setValue(target)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [target, duration])
+  return value
+}
+
+type Tone = 'blue' | 'green' | 'amber' | 'violet'
+
+const TONE: Record<Tone, { icon: string; glow: string; line: string }> = {
+  blue:   { icon: 'text-sky-600 bg-sky-50 ring-sky-100',             glow: 'bg-sky-200',     line: 'from-sky-400/0 via-sky-400 to-sky-400/0' },
+  green:  { icon: 'text-emerald-600 bg-emerald-50 ring-emerald-100', glow: 'bg-emerald-200', line: 'from-emerald-400/0 via-emerald-400 to-emerald-400/0' },
+  amber:  { icon: 'text-amber-600 bg-amber-50 ring-amber-100',       glow: 'bg-amber-200',   line: 'from-amber-400/0 via-amber-400 to-amber-400/0' },
+  violet: { icon: 'text-violet-600 bg-violet-50 ring-violet-100',    glow: 'bg-violet-200',  line: 'from-violet-400/0 via-violet-400 to-violet-400/0' },
+}
+
+const CARD = 'bg-white border border-slate-200/70 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_12px_32px_-16px_rgba(15,23,42,0.12)]'
+
 function KpiCard({
-  label, value, sub, gradient, icon: Icon, onClick, pulse
+  label, value, sub, tone, icon: Icon, onClick, pulse, delay = 0, shortLabel, shortValue
 }: {
-  label: string; value: string; sub?: string
-  gradient: string; icon: React.ElementType
-  onClick?: () => void; pulse?: boolean
+  label: string; value: string; sub?: string; shortLabel?: string; shortValue?: string
+  tone: Tone; icon: React.ElementType
+  onClick?: () => void; pulse?: boolean; delay?: number
 }) {
-  // Extract a base color from the gradient class to style the icon wrapper
-  let iconColorClass = 'text-blue-600 bg-blue-50';
-  if (gradient.includes('green')) iconColorClass = 'text-emerald-600 bg-emerald-50';
-  if (gradient.includes('amber')) iconColorClass = 'text-amber-600 bg-amber-50';
-  if (gradient.includes('purple')) iconColorClass = 'text-violet-600 bg-violet-50';
-  if (gradient.includes('red')) iconColorClass = 'text-red-600 bg-red-50';
-
+  const t = TONE[tone]
   return (
-    <div
-      className={cn(
-        'bg-white border border-slate-100 rounded-xl p-6 relative group transition-all duration-200 shadow-sm hover:shadow-md',
-        onClick && 'cursor-pointer hover:border-brand-200'
-      )}
+    <button
+      type="button"
       onClick={onClick}
+      style={{ animationDelay: `${delay}ms`, animationFillMode: 'both' }}
+      className={cn(
+        'group relative overflow-hidden text-left rounded-xl md:rounded-2xl p-2.5 md:p-4 xl:p-5 min-w-0 hover:-translate-y-0.5 hover:shadow-[0_1px_2px_rgba(15,23,42,0.04),0_20px_40px_-16px_rgba(15,23,42,0.18)] transition-all duration-300 animate-slide-up',
+        CARD
+      )}
     >
-      {pulse && (
-        <span className="absolute top-4 right-4 flex h-2 w-2">
-          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
-          <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500" />
-        </span>
-      )}
-      
-      {/* Small Icon Wrapper */}
-      <div className={cn('w-10 h-10 rounded-full flex items-center justify-center mb-5', iconColorClass)}>
-        <Icon size={18} strokeWidth={2.5} />
+      <div className={cn('pointer-events-none absolute -top-16 -right-16 w-40 h-40 rounded-full blur-3xl opacity-0 group-hover:opacity-60 transition-opacity duration-500', t.glow)} />
+      <div className={cn('absolute inset-x-6 top-0 h-[2px] bg-gradient-to-r opacity-70', t.line)} />
+
+      <div className="relative flex items-start justify-between mb-2 md:mb-4 xl:mb-6">
+        <div className={cn('w-7 h-7 md:w-10 md:h-10 rounded-lg md:rounded-xl flex items-center justify-center ring-1', t.icon)}>
+          <Icon className="w-3.5 h-3.5 md:w-[18px] md:h-[18px]" strokeWidth={2} />
+        </div>
+        {pulse ? (
+          <span className="relative flex h-2 w-2 mt-1">
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-60" />
+            <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500" />
+          </span>
+        ) : (
+          <ArrowUpRight size={16} className="hidden md:block text-slate-300 group-hover:text-slate-600 transition-colors" />
+        )}
       </div>
 
-      <div className="space-y-1">
-        <p className="text-[13px] font-medium text-slate-500">{label}</p>
-        <div className="flex items-end gap-3">
-          <p className="text-2xl font-bold text-slate-800 tracking-tight">{value}</p>
-          {sub && <p className="text-[11px] font-medium text-slate-400 mb-1">{sub}</p>}
-        </div>
-      </div>
+      <p className="relative text-[10px] md:text-[11px] font-bold md:uppercase md:tracking-[0.12em] text-slate-400 truncate">
+        <span className="md:hidden">{shortLabel ?? label}</span>
+        <span className="hidden md:inline">{label}</span>
+      </p>
+      <p className="relative mt-1 md:mt-1.5 text-[15px] md:text-[22px] xl:text-[28px] leading-none font-bold text-slate-900 tracking-tight tabular-nums whitespace-nowrap">
+        <span className="md:hidden">{shortValue ?? value}</span>
+        <span className="hidden md:inline">{value}</span>
+      </p>
+      {sub && <p className="relative mt-2 text-xs font-medium text-slate-500 hidden md:block">{sub}</p>}
+    </button>
+  )
+}
 
-      {onClick && (
-        <div className="absolute top-5 right-5 opacity-0 group-hover:opacity-100 transition-opacity">
-          <ArrowUpRight size={16} className="text-slate-300" />
-        </div>
-      )}
-    </div>
+const STATUS_CFG: Record<string, { label: string; cls: string }> = {
+  en_attente: { label: 'En attente', cls: 'text-amber-700 bg-amber-50 ring-amber-200' },
+  accepte:    { label: 'Signé',      cls: 'text-emerald-700 bg-emerald-50 ring-emerald-200' },
+  payee:      { label: 'Payée',      cls: 'text-emerald-700 bg-emerald-50 ring-emerald-200' },
+  refuse:     { label: 'Refusé',     cls: 'text-rose-700 bg-rose-50 ring-rose-200' },
+  retard:     { label: 'En retard',  cls: 'text-rose-700 bg-rose-50 ring-rose-200' },
+  expire:     { label: 'Expiré',     cls: 'text-slate-500 bg-slate-100 ring-slate-200' },
+  annulee:    { label: 'Annulée',    cls: 'text-slate-500 bg-slate-100 ring-slate-200' },
+}
+
+function StatusBadge({ statut }: { statut: string }) {
+  const cfg = STATUS_CFG[statut] ?? { label: statut, cls: 'text-slate-500 bg-slate-100 ring-slate-200' }
+  return (
+    <span className={cn('inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider ring-1', cfg.cls)}>
+      {cfg.label}
+    </span>
   )
 }
 
@@ -100,9 +145,9 @@ function BadgeFacture({ statut }: { statut: string }) {
 function CustomTooltip({ active, payload, label }: { active?: boolean; payload?: { value: number }[]; label?: string }) {
   if (!active || !payload?.length) return null
   return (
-    <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 shadow-glass text-sm">
-      <p className="text-slate-400 text-xs font-semibold mb-1">{label}</p>
-      <p className="text-slate-900 font-bold text-base">{formatEuros(payload[0].value)}</p>
+    <div className="rounded-xl px-4 py-3 text-sm bg-white/95 backdrop-blur border border-slate-200 shadow-xl shadow-slate-900/10">
+      <p className="text-slate-400 text-[10px] font-bold uppercase tracking-widest mb-1">{label}</p>
+      <p className="text-slate-900 font-bold text-base tabular-nums">{formatEuros(payload[0].value)}</p>
     </div>
   )
 }
@@ -728,225 +773,286 @@ export default function DashboardPage() {
 
   const nbEnAttente = stats?.devis_en_attente ?? 0
 
-  const KPI_CARDS = [
+  const caMois = stats?.ca_mois_courant ?? 0
+  const caMoisAnim = useCountUp(caMois)
+  const prevMonth = chartData.length >= 2 ? chartData[chartData.length - 2].ca : 0
+  const lastMonth = chartData.length >= 1 ? chartData[chartData.length - 1].ca : 0
+  const delta = prevMonth > 0 ? Math.round(((lastMonth - prevMonth) / prevMonth) * 100) : null
+  const totalChart = chartData.reduce((s, d) => s + d.ca, 0)
+  const bestMonth = chartData.reduce((best, d) => (d.ca > best.ca ? d : best), chartData[0] ?? { mois: '—', ca: 0 })
+
+  const heure = new Date().getHours()
+  const salutation = heure < 18 ? 'Bonjour' : 'Bonsoir'
+  const dateLongue = new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })
+
+  const kEuros = (v: number) => v >= 1000
+    ? `${(v / 1000).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} k€`
+    : `${Math.round(v)} €`
+
+  const KPI_CARDS: { label: string; shortLabel?: string; shortValue?: string; value: string; sub: string; icon: React.ElementType; tone: Tone; onClick: () => void; pulse?: boolean }[] = [
     {
-      label:    'CA ce mois',
-      value:    formatEuros(stats?.ca_mois_courant ?? 0),
-      sub:      'Encaissé · détail',
-      icon:     TrendingUp,
-      gradient: 'bg-gradient-kpi-blue',
-      onClick:  () => setDrawer('mois'),
+      label:   'CA annuel',
+      shortValue: kEuros(stats?.ca_annee_courante ?? 0),
+      value:   formatEuros(stats?.ca_annee_courante ?? 0),
+      sub:     `Encaissé en ${new Date().getFullYear()}`,
+      icon:    BarChart3,
+      tone:    'green',
+      onClick: () => setDrawer('annuel'),
     },
     {
-      label:    'CA annuel',
-      value:    formatEuros(stats?.ca_annee_courante ?? 0),
-      sub:      `${new Date().getFullYear()} · tout voir`,
-      icon:     BarChart3,
-      gradient: 'bg-gradient-kpi-green',
-      onClick:  () => setDrawer('annuel'),
+      label:   'À encaisser',
+      shortLabel: 'À encaisser',
+      shortValue: kEuros(stats?.ca_a_venir ?? 0),
+      value:   formatEuros(stats?.ca_a_venir ?? 0),
+      sub:     'Factures en attente',
+      icon:    Hourglass,
+      tone:    'amber',
+      onClick: () => setDrawer('en_attente'),
+      pulse:   (stats?.ca_a_venir ?? 0) > 0,
     },
     {
-      label:    'À encaisser',
-      value:    formatEuros(stats?.ca_a_venir ?? 0),
-      sub:      'Factures en attente',
-      icon:     Hourglass,
-      gradient: 'bg-gradient-kpi-amber',
-      onClick:  () => setDrawer('en_attente'),
-      pulse:    (stats?.ca_a_venir ?? 0) > 0,
+      label:   'Devis en attente',
+      shortLabel: 'Devis',
+      value:   `${nbEnAttente}`,
+      sub:     nbEnAttente > 0 ? 'À faire signer' : 'Aucun en attente',
+      icon:    ClipboardCheck,
+      tone:    'violet',
+      onClick: () => setDrawer('devis'),
+      pulse:   nbEnAttente > 0,
     },
     {
-      label:    'Devis en attente',
-      value:    `${nbEnAttente}`,
-      sub:      nbEnAttente > 0 ? 'À faire signer' : 'Aucun en attente',
-      icon:     ClipboardCheck,
-      gradient: nbEnAttente > 0 ? 'bg-gradient-kpi-purple' : 'bg-gradient-kpi-green',
-      onClick:  () => setDrawer('devis'),
-      pulse:    nbEnAttente > 0,
+      label:   'Acceptation',
+      shortLabel: 'Signés',
+      value:   `${(stats?.taux_acceptation_devis ?? 0).toLocaleString("fr-FR")} %`,
+      sub:     `${stats?.total_clients ?? 0} clients au total`,
+      icon:    TrendingUp,
+      tone:    'blue',
+      onClick: () => navigate('/clients'),
     },
   ]
 
   const QUICK_ACTIONS = [
-    { label: 'Nouveau devis',  icon: ScrollText,     to: '/devis',    color: 'text-brand-700 bg-brand-50 hover:bg-brand-100 border-brand-100' },
-    { label: 'Tous les devis', icon: ClipboardCheck, to: '/devis',    color: 'text-violet-700 bg-violet-50 hover:bg-violet-100 border-violet-100' },
-    { label: 'Factures',       icon: BadgeEuro,      to: '/factures', color: 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border-emerald-100' },
-    { label: 'Clients',        icon: BookUser,       to: '/clients',  color: 'text-amber-700 bg-amber-50 hover:bg-amber-100 border-amber-100' },
+    { label: 'Nouveau devis', icon: ScrollText,     to: '/devis?nouveau=1',    tint: 'text-sky-300 group-hover:bg-sky-400/15' },
+    { label: 'Devis',         icon: ClipboardCheck, to: '/devis',    tint: 'text-violet-300 group-hover:bg-violet-400/15' },
+    { label: 'Factures',      icon: BadgeEuro,      to: '/factures', tint: 'text-emerald-300 group-hover:bg-emerald-400/15' },
+    { label: 'Clients',       icon: BookUser,       to: '/clients',  tint: 'text-amber-300 group-hover:bg-amber-400/15' },
   ]
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto animate-fade-in">
-
-
-
-      {(stats?.factures_en_retard ?? 0) > 0 && (
-        <button
-          onClick={() => setDrawer('en_attente')}
-          className="w-full flex items-center gap-3 px-4 py-3.5 rounded-2xl bg-red-50 border border-red-200 hover:bg-red-100 transition-colors text-left"
-        >
-          <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0" />
-          <p className="text-sm text-red-700 font-semibold flex-1">
-            <span className="font-extrabold">{stats?.factures_en_retard}</span> facture(s) en retard de paiement
-          </p>
-          <ChevronRight size={16} className="text-red-400" />
-        </button>
-      )}
-
-      {nbEnAttente > 0 && (
-        <button
-          onClick={() => setDrawer('devis')}
-          className="w-full flex items-center gap-3 px-4 py-3.5 rounded-2xl bg-amber-50 border border-amber-200 hover:bg-amber-100 transition-colors text-left"
-        >
-          <div className="w-8 h-8 rounded-xl bg-amber-100 flex items-center justify-center flex-shrink-0">
-            <FileText size={16} className="text-amber-700" />
-          </div>
-          <div className="flex-1">
-            <p className="text-sm font-bold text-amber-800">{nbEnAttente} devis en attente de signature</p>
-            <p className="text-xs text-amber-600">Cliquer pour voir et gérer</p>
-          </div>
-          <ChevronRight size={16} className="text-amber-400" />
-        </button>
-      )}
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {KPI_CARDS.map(card => <KpiCard key={card.label} {...card} />)}
+    <div className="relative -m-4 md:-m-6 lg:-m-8 min-h-full bg-[#f6f7fb] text-slate-900 overflow-hidden">
+      {/* Ambiance */}
+      <div className="pointer-events-none absolute inset-0">
+        <div className="absolute -top-48 left-1/4 w-[680px] h-[680px] rounded-full bg-indigo-200/50 blur-[140px]" />
+        <div className="absolute top-1/4 -right-48 w-[560px] h-[560px] rounded-full bg-sky-200/40 blur-[140px]" />
+        <div
+          className="absolute inset-0 opacity-[0.05]"
+          style={{ backgroundImage: 'linear-gradient(#0f172a 1px, transparent 1px), linear-gradient(90deg, #0f172a 1px, transparent 1px)', backgroundSize: '48px 48px', maskImage: 'radial-gradient(ellipse at top, black 20%, transparent 70%)', WebkitMaskImage: 'radial-gradient(ellipse at top, black 20%, transparent 70%)' }}
+        />
       </div>
 
-      {/* Chart + Actions rapides */}
-      <div className="grid lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 card">
-          <div className="flex items-center justify-between mb-5">
-            <div>
-              <h2 className="font-bold text-slate-800">Évolution du chiffre d'affaires</h2>
-              <p className="text-xs text-slate-400 mt-0.5 font-medium">12 derniers mois</p>
-            </div>
-            <span className="badge badge-blue">Annuel</span>
-          </div>
-          <ResponsiveContainer width="100%" height={190}>
-            <AreaChart data={chartData} margin={{ top: 4, right: 4, bottom: 0, left: -20 }}>
-              <defs>
-                <linearGradient id="gradCA" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%"  stopColor="#2563eb" stopOpacity={0.18} />
-                  <stop offset="95%" stopColor="#2563eb" stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
-              <XAxis dataKey="mois" tick={{ fontSize: 10, fill: '#94a3b8', fontFamily: 'Plus Jakarta Sans' }} axisLine={false} tickLine={false} />
-              <YAxis tick={{ fontSize: 10, fill: '#94a3b8', fontFamily: 'Plus Jakarta Sans' }} axisLine={false} tickLine={false} tickFormatter={v => `${v / 1000}k`} />
-              <Tooltip content={<CustomTooltip />} />
-              <Area type="monotone" dataKey="ca" stroke="#2563eb" strokeWidth={2.5} fill="url(#gradCA)" dot={false} activeDot={{ r: 5, fill: '#2563eb', strokeWidth: 2, stroke: '#fff' }} />
-            </AreaChart>
-          </ResponsiveContainer>
-        </div>
+      <div className="relative max-w-7xl mx-auto p-4 md:p-6 lg:p-8 space-y-6">
 
-        <div className="card">
-          <h2 className="font-bold text-slate-800 mb-4">Actions rapides</h2>
-          <div className="grid grid-cols-2 gap-2.5">
-            {QUICK_ACTIONS.map(({ label, icon: Icon, to, color }) => (
-              <button key={label + to} onClick={() => navigate(to)}
-                className={cn(
-                  'flex flex-col items-center gap-2 p-4 rounded-2xl border text-sm font-semibold',
-                  'transition-all duration-150 hover:-translate-y-0.5 hover:shadow-card active:scale-[0.97]',
-                  color
+        {/* ── Hero ─────────────────────────────────────── */}
+        <section className={cn('relative overflow-hidden rounded-3xl p-6 md:p-8 animate-slide-up', CARD)}>
+          <div className="pointer-events-none absolute -top-24 -right-24 w-72 h-72 rounded-full bg-gradient-to-br from-indigo-200 to-sky-100 blur-3xl opacity-70" />
+          <div className="absolute inset-x-10 top-0 h-[2px] bg-gradient-to-r from-transparent via-indigo-400 to-transparent" />
+          <div className="relative flex flex-col lg:flex-row lg:items-end gap-8 justify-between">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-slate-500 first-letter:uppercase">{salutation} · {dateLongue}</p>
+              <p className="mt-6 text-[11px] font-bold uppercase tracking-[0.2em] text-slate-400">Chiffre d'affaires du mois</p>
+              <div className="mt-2 flex flex-wrap items-end gap-4">
+                <button
+                  onClick={() => setDrawer('mois')}
+                  className="text-5xl md:text-6xl font-extrabold tracking-tight tabular-nums bg-gradient-to-br from-slate-900 via-indigo-800 to-indigo-500 bg-clip-text text-transparent hover:opacity-80 transition-opacity"
+                >
+                  {formatEuros(caMoisAnim)}
+                </button>
+                {delta !== null && (
+                  <span className={cn(
+                    'mb-2 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold ring-1',
+                    delta >= 0 ? 'text-emerald-700 bg-emerald-50 ring-emerald-200' : 'text-rose-700 bg-rose-50 ring-rose-200'
+                  )}>
+                    <ArrowUpRight size={12} className={delta < 0 ? 'rotate-90' : ''} />
+                    {delta >= 0 ? '+' : ''}{delta} % vs mois dernier
+                  </span>
                 )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:flex gap-3">
+              <button
+                onClick={() => navigate('/devis?nouveau=1')}
+                className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl text-sm font-bold whitespace-nowrap text-white bg-slate-900 hover:bg-indigo-700 shadow-lg shadow-indigo-500/20 transition-all active:scale-[0.98]"
               >
-                <Icon size={20} />
-                <span className="text-center text-xs leading-tight">{label}</span>
+                <Zap size={15} /> Nouveau devis
               </button>
-            ))}
+              <button
+                onClick={() => navigate('/factures')}
+                className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl text-sm font-bold whitespace-nowrap text-slate-700 bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition-all"
+              >
+                <Receipt size={15} /> Factures
+              </button>
+            </div>
           </div>
+        </section>
 
-          <div className="mt-4 pt-4 border-t border-slate-100 space-y-1.5">
-            <p className="text-xs font-bold text-slate-400 uppercase tracking-wide mb-3">Accès rapide</p>
-            <button onClick={() => setDrawer('en_attente')}
-              className="flex items-center justify-between w-full hover:bg-amber-50 -mx-2 px-2 py-1.5 rounded-lg transition-colors group/row">
-              <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
-                <span className="w-2 h-2 rounded-full bg-amber-400" /> Paiements en attente
-              </span>
-              <span className="badge badge-amber text-[10px]">{formatEuros(stats?.ca_a_venir ?? 0)}</span>
-            </button>
-            <button onClick={() => setDrawer('devis')}
-              className="flex items-center justify-between w-full hover:bg-violet-50 -mx-2 px-2 py-1.5 rounded-lg transition-colors">
-              <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
-                <span className="w-2 h-2 rounded-full bg-violet-400" /> Devis en attente
-              </span>
-              <span className="badge badge-purple text-[10px]">{nbEnAttente}</span>
-            </button>
-            <button onClick={() => setDrawer('mois')}
-              className="flex items-center justify-between w-full hover:bg-blue-50 -mx-2 px-2 py-1.5 rounded-lg transition-colors">
-              <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
-                <span className="w-2 h-2 rounded-full bg-blue-400" /> CA mensuel
-              </span>
-              <span className="text-xs font-extrabold text-blue-700">{formatEuros(stats?.ca_mois_courant ?? 0)}</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Tableaux récents */}
-      <div className="grid md:grid-cols-2 gap-6">
-        <div className="card">
-          <div className="flex items-center justify-between mb-5">
-            <h2 className="font-bold text-slate-800">Devis récents</h2>
-            <button onClick={() => setDrawer('devis')}
-              className="flex items-center gap-1 text-xs font-semibold text-brand-600 hover:text-brand-800 transition-colors">
-              Voir tout <ArrowRight size={12} />
-            </button>
-          </div>
-          <div className="space-y-0">
-            {dernierDevis.length === 0 ? (
-              <div className="py-8 text-center">
-                <FileText size={28} className="text-slate-200 mx-auto mb-2" />
-                <p className="text-sm text-slate-400 font-medium">Aucun devis pour l'instant</p>
-              </div>
-            ) : (
-              dernierDevis.map((d, i) => (
-                <div key={d.id} className={cn('flex items-center justify-between py-3 gap-4', i < dernierDevis.length - 1 && 'border-b border-slate-50')}>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-bold text-slate-800 truncate">{d.numero}</p>
-                    <p className="text-xs text-slate-400 font-medium truncate">
-                      {(d.clients as { nom: string })?.nom} · {formatDate(d.date_creation)}
-                    </p>
-                  </div>
-                  <div className="text-right flex-shrink-0">
-                    <p className="text-sm font-extrabold text-slate-800 mb-1">{formatEuros(d.montant_total)}</p>
-                    <BadgeDevis statut={d.statut} />
-                  </div>
-                </div>
-              ))
+        {/* ── Alertes ──────────────────────────────────── */}
+        {((stats?.factures_en_retard ?? 0) > 0 || nbEnAttente > 0) && (
+          <div className="grid sm:grid-cols-2 gap-3">
+            {(stats?.factures_en_retard ?? 0) > 0 && (
+              <button
+                onClick={() => setDrawer('en_attente')}
+                className="group flex items-center gap-3 px-4 py-3 rounded-2xl text-left bg-rose-50/80 border border-rose-200/80 hover:bg-rose-50 hover:border-rose-300 transition-colors"
+              >
+                <span className="w-8 h-8 rounded-lg bg-white ring-1 ring-rose-200 flex items-center justify-center flex-shrink-0">
+                  <AlertCircle size={16} className="text-rose-600" />
+                </span>
+                <p className="text-sm font-semibold text-rose-900 flex-1">
+                  {stats?.factures_en_retard} facture{(stats?.factures_en_retard ?? 0) > 1 ? 's' : ''} en retard de paiement
+                </p>
+                <ChevronRight size={16} className="text-rose-400 group-hover:translate-x-0.5 transition-transform" />
+              </button>
+            )}
+            {nbEnAttente > 0 && (
+              <button
+                onClick={() => setDrawer('devis')}
+                className="group flex items-center gap-3 px-4 py-3 rounded-2xl text-left bg-amber-50/80 border border-amber-200/80 hover:bg-amber-50 hover:border-amber-300 transition-colors"
+              >
+                <span className="w-8 h-8 rounded-lg bg-white ring-1 ring-amber-200 flex items-center justify-center flex-shrink-0">
+                  <FileText size={16} className="text-amber-600" />
+                </span>
+                <p className="text-sm font-semibold text-amber-900 flex-1">
+                  {nbEnAttente} devis en attente de signature
+                </p>
+                <ChevronRight size={16} className="text-amber-400 group-hover:translate-x-0.5 transition-transform" />
+              </button>
             )}
           </div>
+        )}
+
+        {/* ── KPI ──────────────────────────────────────── */}
+        <div className="grid grid-cols-4 gap-2 md:gap-4">
+          {KPI_CARDS.map((card, i) => <KpiCard key={card.label} {...card} delay={80 + i * 60} />)}
         </div>
 
-        <div className="card">
-          <div className="flex items-center justify-between mb-5">
-            <h2 className="font-bold text-slate-800">Factures récentes</h2>
-            <button onClick={() => setDrawer('mois')}
-              className="flex items-center gap-1 text-xs font-semibold text-brand-600 hover:text-brand-800 transition-colors">
-              Voir tout <ArrowRight size={12} />
-            </button>
-          </div>
-          <div className="space-y-0">
-            {derniereFactures.length === 0 ? (
-              <div className="py-8 text-center">
-                <Receipt size={28} className="text-slate-200 mx-auto mb-2" />
-                <p className="text-sm text-slate-400 font-medium">Aucune facture pour l'instant</p>
+        {/* ── Graphique + actions ──────────────────────── */}
+        <div className="grid lg:grid-cols-3 gap-6">
+          <div className={cn('lg:col-span-2 rounded-2xl p-6', CARD)}>
+            <div className="flex flex-wrap items-start justify-between gap-4 mb-6">
+              <div>
+                <h2 className="font-bold text-slate-900">Évolution du chiffre d'affaires</h2>
+                <p className="text-xs text-slate-500 mt-1">12 derniers mois · factures payées</p>
               </div>
-            ) : (
-              derniereFactures.map((f, i) => (
-                <div key={f.id} className={cn('flex items-center justify-between py-3 gap-4', i < derniereFactures.length - 1 && 'border-b border-slate-50')}>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-bold text-slate-800 truncate">{f.numero}</p>
-                    <p className="text-xs text-slate-400 font-medium truncate">
-                      {(f.clients as { nom: string })?.nom} · {formatDate(f.date_creation)}
-                    </p>
-                  </div>
-                  <div className="text-right flex-shrink-0">
-                    <p className="text-sm font-extrabold text-slate-800 mb-1">{formatEuros(f.montant_total)}</p>
-                    <BadgeFacture statut={f.statut} />
-                  </div>
+              <div className="flex gap-6">
+                <div className="text-right">
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Total</p>
+                  <p className="text-sm font-bold text-slate-900 tabular-nums">{formatEuros(totalChart)}</p>
                 </div>
-              ))
-            )}
+                <div className="text-right">
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Meilleur mois</p>
+                  <p className="text-sm font-bold text-slate-900 tabular-nums">{bestMonth.mois} · {formatEuros(bestMonth.ca)}</p>
+                </div>
+              </div>
+            </div>
+            <ResponsiveContainer width="100%" height={240}>
+              <AreaChart data={chartData} margin={{ top: 8, right: 4, bottom: 0, left: -16 }}>
+                <defs>
+                  <linearGradient id="gradCAFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%"   stopColor="#6366f1" stopOpacity={0.22} />
+                    <stop offset="100%" stopColor="#6366f1" stopOpacity={0} />
+                  </linearGradient>
+                  <linearGradient id="gradCAStroke" x1="0" y1="0" x2="1" y2="0">
+                    <stop offset="0%"   stopColor="#6366f1" />
+                    <stop offset="100%" stopColor="#0ea5e9" />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid stroke="#eef1f6" vertical={false} />
+                <XAxis dataKey="mois" tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} dy={8} />
+                <YAxis tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} tickFormatter={v => `${(v / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 })}k`} />
+                <Tooltip content={<CustomTooltip />} cursor={{ stroke: '#cbd5e1', strokeDasharray: '4 4' }} />
+                <Area type="monotone" dataKey="ca" stroke="url(#gradCAStroke)" strokeWidth={3} fill="url(#gradCAFill)" dot={false}
+                  activeDot={{ r: 6, fill: '#6366f1', strokeWidth: 3, stroke: '#fff' }} />
+              </AreaChart>
+            </ResponsiveContainer>
           </div>
+
+          <div className={cn('rounded-2xl p-6 flex flex-col', CARD)}>
+            <h2 className="font-bold text-slate-900 mb-4">Actions rapides</h2>
+            <div className="grid grid-cols-4 lg:grid-cols-2 gap-2 md:gap-2.5">
+              {QUICK_ACTIONS.map(({ label, icon: Icon, to, tint }) => (
+                <button key={label} onClick={() => navigate(to)}
+                  className="group flex flex-col items-center lg:items-start gap-2.5 md:gap-3 px-1.5 py-4 md:p-4 rounded-2xl md:rounded-xl bg-slate-50/80 border border-slate-200/60 hover:bg-white hover:border-slate-300 hover:shadow-md transition-all active:scale-[0.98]"
+                >
+                  <span className={cn('w-12 h-12 md:w-9 md:h-9 rounded-xl md:rounded-lg bg-white shadow-sm md:shadow-none ring-1 ring-slate-200/80 flex items-center justify-center transition-colors', tint)}>
+                    <Icon className="w-[22px] h-[22px] md:w-[17px] md:h-[17px]" />
+                  </span>
+                  <span className="text-[11px] md:text-xs font-semibold text-slate-700 text-center lg:text-left leading-tight">{label}</span>
+                </button>
+              ))}
+            </div>
+
+            <div className="mt-5 pt-5 border-t border-slate-100 space-y-1 flex-1">
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">En un coup d'œil</p>
+              {[
+                { label: 'Paiements en attente', value: formatEuros(stats?.ca_a_venir ?? 0), dot: 'bg-amber-400', onClick: () => setDrawer('en_attente') },
+                { label: 'Devis à signer',       value: `${nbEnAttente}`,                    dot: 'bg-violet-400', onClick: () => setDrawer('devis') },
+                { label: 'Factures en retard',   value: `${stats?.factures_en_retard ?? 0}`, dot: 'bg-rose-400',   onClick: () => setDrawer('en_attente') },
+              ].map(row => (
+                <button key={row.label} onClick={row.onClick}
+                  className="flex items-center justify-between w-full px-2 py-2 -mx-2 rounded-lg hover:bg-slate-50 transition-colors">
+                  <span className="flex items-center gap-2 text-xs font-medium text-slate-600">
+                    <span className={cn('w-1.5 h-1.5 rounded-full', row.dot)} /> {row.label}
+                  </span>
+                  <span className="text-xs font-bold text-slate-900 tabular-nums">{row.value}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* ── Récents ──────────────────────────────────── */}
+        <div className="grid md:grid-cols-2 gap-6 pb-4">
+          {[
+            { title: 'Devis récents',     items: dernierDevis,     empty: "Aucun devis pour l'instant",     Icon: FileText, onAll: () => setDrawer('devis') },
+            { title: 'Factures récentes', items: derniereFactures, empty: "Aucune facture pour l'instant", Icon: Receipt,  onAll: () => setDrawer('mois') },
+          ].map(({ title, items, empty, Icon, onAll }) => (
+            <div key={title} className={cn('rounded-2xl p-6', CARD)}>
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="font-bold text-slate-900">{title}</h2>
+                <button onClick={onAll}
+                  className="flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-800 transition-colors">
+                  Voir tout <ArrowRight size={12} />
+                </button>
+              </div>
+              {items.length === 0 ? (
+                <div className="py-10 text-center">
+                  <Icon size={28} className="text-slate-200 mx-auto mb-2" />
+                  <p className="text-sm text-slate-400">{empty}</p>
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  {items.map((doc: Devis | Facture) => {
+                    const nom = (doc.clients as { nom: string } | undefined)?.nom ?? '—'
+                    return (
+                      <div key={doc.id} className="flex items-center gap-3 px-3 py-2.5 -mx-3 rounded-xl hover:bg-slate-50 transition-colors">
+                        <div className="w-9 h-9 rounded-full bg-gradient-to-br from-indigo-100 to-sky-100 ring-1 ring-indigo-100 flex items-center justify-center flex-shrink-0 text-xs font-bold text-indigo-700">
+                          {nom.charAt(0).toUpperCase()}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-semibold text-slate-900 truncate">{nom}</p>
+                          <p className="text-xs text-slate-500 truncate">{doc.numero} · {formatDate(doc.date_creation)}</p>
+                        </div>
+                        <div className="text-right flex-shrink-0 space-y-1">
+                          <p className="text-sm font-bold text-slate-900 tabular-nums">{formatEuros(doc.montant_total)}</p>
+                          <StatusBadge statut={doc.statut} />
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          ))}
         </div>
       </div>
 

@@ -72,6 +72,7 @@ export function useReminders() {
 
   // Récupérer les clients à relancer
   const fetchClientsToRemind = useCallback(async () => {
+    if (import.meta.env.VITE_DEMO_MODE === 'true') { setClientsToRemind([]); return [] }
     try {
       setLoading(true)
       const {

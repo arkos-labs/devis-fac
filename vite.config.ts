@@ -21,10 +21,10 @@ export default defineConfig({
         navigateFallback: null,
       },
       manifest: {
-        name: 'CRM Pro',
-        short_name: 'CRM Pro',
+        name: 'DVFacture — Devis & Factures',
+        short_name: 'DVFacture',
         description: 'CRM & facturation pour indépendants et petites entreprises',
-        theme_color: '#1e40af',
+        theme_color: '#4f46e5',
         background_color: '#f8fafc',
         display: 'standalone',
         orientation: 'portrait',

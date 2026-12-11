@@ -11,6 +11,7 @@ import toast from 'react-hot-toast'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/contexts/AuthContext'
 import { cn } from '@/lib/utils'
+import { PageHeader } from '@/components/ui/DocList'
 
 const stripePublishableKey = import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY as string | undefined
 const stripePromise = stripePublishableKey ? loadStripe(stripePublishableKey) : null
@@ -238,9 +239,10 @@ export default function AbonnementPage() {
   }
 
   return (
-    <div className="max-w-2xl mx-auto py-10 px-4">
-      <h1 className="text-2xl font-extrabold text-slate-900 mb-1">Abonnement</h1>
-      <p className="text-sm text-slate-500 mb-8">Gérez votre accès au CRM — devis, factures, relances et portefeuille.</p>
+    <div className="max-w-2xl mx-auto">
+      <div className="mb-8">
+        <PageHeader title="Abonnement" eyebrow="Mon compte" icon={CreditCard} tone="amber" subtitle="Devis, factures, relances et portefeuille en illimité" />
+      </div>
 
       {loading ? (
         <div className="flex items-center justify-center py-16">

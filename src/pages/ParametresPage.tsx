@@ -8,6 +8,10 @@ import toast from 'react-hot-toast'
 import { DEMO_PARAMETRES } from '@/lib/mockData'
 import { RemindersSection } from '@/components/RemindersSection'
 import { McpKeysSection } from '@/components/McpKeysSection'
+import SubscriptionCard from '@/components/SubscriptionCard'
+import { PageHeader } from '@/components/ui/DocList'
+import { useNavigate } from 'react-router-dom'
+import { LogOut, SlidersHorizontal } from 'lucide-react'
 import { formatStars } from '@/lib/utils'
 
 // ── Types catalogue ───────────────────────────────────────────
@@ -31,9 +35,9 @@ function CatalogueSection() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from('catalogue_prestations')
-        .select('id, nom, prix_defaut, unite, parent_id, is_upsell')
+        .select('id, nom, prix_defaut, unite, parent_id, is_upsell, categorie, ordre')
         .eq('user_id', user!.id)
-        .order('ordre')
+        .order('ordre', { ascending: true })
       if (error) throw error
       return (data ?? []) as CatItem[]
     },
@@ -68,7 +72,7 @@ function CatalogueSection() {
   const addPrestation = useMutation({
     mutationFn: async () => {
       if (!newNom.trim()) throw new Error('Nom requis')
-      const { error } = await supabase.from('catalogue_prestations').insert({
+      const { error, data } = await supabase.from('catalogue_prestations').insert({
         user_id: user!.id,
         nom: newNom.trim(),
         prix_defaut: newPrix,
@@ -76,8 +80,9 @@ function CatalogueSection() {
         categorie: 'custom',
         is_upsell: false,
         ordre: prestations.length * 10,
-      })
+      }).select()
       if (error) throw error
+      if (!data || data.length === 0) throw new Error('Erreur lors de la création de la prestation')
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['catalogue-all'] })
@@ -85,13 +90,13 @@ function CatalogueSection() {
       setNewNom(''); setNewPrix(0); setNewUnite('forfait'); setShowNewForm(false)
       toast.success('Prestation ajoutée')
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(`Erreur : ${(e as Error).message}`),
   })
 
   const addUpsell = useMutation({
     mutationFn: async (parentId: string) => {
       if (!upsellNom.trim()) throw new Error('Nom requis')
-      const { error } = await supabase.from('catalogue_prestations').insert({
+      const { error, data } = await supabase.from('catalogue_prestations').insert({
         user_id: user!.id,
         nom: upsellNom.trim(),
         prix_defaut: upsellPrix,
@@ -100,8 +105,9 @@ function CatalogueSection() {
         is_upsell: true,
         parent_id: parentId,
         ordre: 100,
-      })
+      }).select()
       if (error) throw error
+      if (!data || data.length === 0) throw new Error('Erreur lors de la création de l\'option')
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['catalogue-all'] })
@@ -109,37 +115,46 @@ function CatalogueSection() {
       setUpsellNom(''); setUpsellPrix(0); setAddingUpsellFor(null)
       toast.success('Option ajoutée')
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(`Erreur : ${(e as Error).message}`),
   })
 
   const updateItem = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await supabase.from('catalogue_prestations').update({
+      const { error, data } = await supabase.from('catalogue_prestations').update({
         nom: editNom.trim(),
         prix_defaut: editPrix,
         unite: editUnite,
-      }).eq('id', id)
+      }).eq('id', id).eq('user_id', user!.id).select()
       if (error) throw error
-    },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['catalogue-all'] })
-      setEditingId(null)
-      toast.success('Modifié')
-    },
-    onError: (e) => toast.error((e as Error).message),
-  })
-
-  const deleteItem = useMutation({
-    mutationFn: async (id: string) => {
-      const { error } = await supabase.from('catalogue_prestations').delete().eq('id', id)
-      if (error) throw error
+      if (!data || data.length === 0) {
+        throw new Error('Impossible de mettre à jour cet élément. Vérifiez vos droits d\'accès.')
+      }
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['catalogue-all'] })
       qc.invalidateQueries({ queryKey: ['catalogue'] })
       qc.invalidateQueries({ queryKey: ['catalogue-upsells'] })
+      setEditingId(null)
+      toast.success('Tarif modifié et sauvegardé')
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(`Erreur : ${(e as Error).message}`),
+  })
+
+  const deleteItem = useMutation({
+    mutationFn: async (id: string) => {
+      const { error, data } = await supabase.from('catalogue_prestations').delete().eq('id', id).eq('user_id', user!.id).select()
+      if (error) throw error
+      if (!data || data.length === 0) {
+        throw new Error('Impossible de supprimer cet élément. Vérifiez vos droits d\'accès.')
+      }
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['catalogue-all'] })
+      qc.invalidateQueries({ queryKey: ['catalogue'] })
+      qc.invalidateQueries({ queryKey: ['catalogue-upsells'] })
+      toast.success('Supprimé')
+    },
+    onError: (e) => toast.error(`Erreur : ${(e as Error).message}`),
   })
 
   const startEdit = (item: CatItem) => {
@@ -341,7 +356,8 @@ type FormState = Omit<ParametresCompte,
   'id' | 'user_id' | 'prochain_num_devis' | 'prochain_num_facture' | 'created_at' | 'updated_at'>
 
 export default function ParametresPage() {
-  const { user } = useAuth()
+  const { user, signOut } = useAuth()
+  const navigate = useNavigate()
   const qc = useQueryClient()
 
   const { data: params, isLoading } = useQuery<ParametresCompte>({
@@ -435,11 +451,7 @@ export default function ParametresPage() {
 
   return (
     <div className="max-w-3xl mx-auto space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-800">Paramètres du compte</h1>
-          <p className="text-sm text-slate-500">Ces informations apparaîtront sur vos devis et factures PDF</p>
-        </div>
+      <PageHeader title="Paramètres" eyebrow="Mon compte" icon={SlidersHorizontal} tone="slate" subtitle="Ces informations apparaissent sur vos devis et factures PDF">
         <button
           id="save-params-btn"
           onClick={() => save.mutate()}
@@ -451,7 +463,10 @@ export default function ParametresPage() {
             : <><Save size={14} /> Sauvegarder</>
           }
         </button>
-      </div>
+      </PageHeader>
+
+      {/* ── Abonnement (mobile uniquement : sur ordinateur il est dans la barre latérale) ── */}
+      <SubscriptionCard className="lg:hidden" />
 
       {/* ── Informations entreprise ──────────────────────── */}
       <Section icon={Building2} title="Informations de l'entreprise">
@@ -683,7 +698,7 @@ export default function ParametresPage() {
       {/* ── Relances automatiques ────────────────────────── */}
       <RemindersSection />
 
-      {/* ── Accès ChatGPT (MCP) ── */}
+      {/* ── Accès ChatGPT (MCP) ──────────────────────────── */}
       <McpKeysSection />
 
       {/* ── Numérotation ─────────────────────────────────── */}
@@ -709,7 +724,7 @@ export default function ParametresPage() {
       )}
 
       {/* Bouton bas de page */}
-      <div className="flex justify-end pb-6">
+      <div className="flex justify-end lg:pb-6">
         <button
           onClick={() => save.mutate()}
           disabled={save.isPending}
@@ -719,6 +734,23 @@ export default function ParametresPage() {
             ? <><Loader2 size={16} className="animate-spin" /> Sauvegarde…</>
             : <><Save size={16} /> Sauvegarder les paramètres</>
           }
+        </button>
+      </div>
+
+      {/* Compte : déconnexion (mobile uniquement, plus de menu latéral) */}
+      <div className="lg:hidden rounded-2xl bg-white ring-1 ring-slate-200/80 p-4 flex items-center gap-3 mb-2">
+        <div className="w-10 h-10 rounded-full bg-gradient-to-br from-indigo-500 to-sky-500 flex items-center justify-center text-sm font-bold text-white flex-shrink-0">
+          {user?.email?.[0]?.toUpperCase() ?? '?'}
+        </div>
+        <div className="flex-1 min-w-0">
+          <p className="text-[11px] font-bold uppercase tracking-[0.1em] text-slate-400">Connecté en tant que</p>
+          <p className="text-sm font-semibold text-slate-800 truncate">{user?.email}</p>
+        </div>
+        <button
+          onClick={async () => { await signOut(); toast.success('Déconnecté'); navigate('/login') }}
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-rose-600 bg-rose-50 ring-1 ring-rose-100 hover:bg-rose-100 transition-colors flex-shrink-0"
+        >
+          <LogOut size={14} /> Déconnexion
         </button>
       </div>
     </div>
@@ -731,9 +763,9 @@ function Section({
 }: { icon: React.ElementType; title: string; children: React.ReactNode }) {
   return (
     <div className="card">
-      <h2 className="flex items-center gap-2 text-base font-semibold text-slate-800 mb-5">
-        <span className="w-8 h-8 rounded-lg bg-brand-100 flex items-center justify-center">
-          <Icon size={15} className="text-brand-700" />
+      <h2 className="flex items-center gap-3 text-[17px] font-extrabold tracking-tight text-slate-900 mb-5 pb-4 border-b border-slate-100">
+        <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-50 to-sky-50 ring-1 ring-indigo-100 flex items-center justify-center">
+          <Icon size={17} className="text-indigo-600" />
         </span>
         {title}
       </h2>

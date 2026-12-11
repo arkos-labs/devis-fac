@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 import { Sparkles, CheckCircle2, ArrowRight, Zap, Shield, FileText } from 'lucide-react'
 import ProductShowcase from '@/components/landing/ProductShowcase'
+import { Logo } from '@/components/Logo'
 
 export default function LandingPage() {
   return (
@@ -8,12 +9,7 @@ export default function LandingPage() {
       {/* ── Navigation ── */}
       <nav className="fixed top-0 inset-x-0 bg-white/80 backdrop-blur-md z-50 border-b border-slate-100">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-xl bg-gradient-brand flex items-center justify-center shadow-glass">
-              <Sparkles className="w-4 h-4 text-white" />
-            </div>
-            <span className="font-bold text-xl text-slate-800 tracking-tight">CRM Pro</span>
-          </div>
+          <Logo size={36} />
           <div className="flex items-center gap-4">
             <Link to="/login" className="text-sm font-semibold text-slate-600 hover:text-brand-600 transition-colors">
               Se connecter
@@ -106,14 +102,9 @@ export default function LandingPage() {
       {/* ── Footer ── */}
       <footer className="bg-white py-12 border-t border-slate-100">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row items-center justify-between">
-          <div className="flex items-center gap-2 mb-4 md:mb-0">
-            <div className="w-8 h-8 rounded-xl bg-gradient-brand flex items-center justify-center shadow-glass">
-              <Sparkles className="w-4 h-4 text-white" />
-            </div>
-            <span className="font-bold text-lg text-slate-800">CRM Pro</span>
-          </div>
+          <Logo size={32} className="mb-4 md:mb-0" />
           <p className="text-slate-500 text-sm">
-            © {new Date().getFullYear()} CRM Pro. Tous droits réservés.
+            © {new Date().getFullYear()} DVFacture. Tous droits réservés.
           </p>
         </div>
       </footer>

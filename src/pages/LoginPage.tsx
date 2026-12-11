@@ -7,6 +7,7 @@ import {
   ExternalLink, Copy, Check, FileText, Receipt, TrendingUp, Users
 } from 'lucide-react'
 import toast from 'react-hot-toast'
+import { Logo, LogoMark } from '@/components/Logo'
 
 /* ── Guide de setup ─────────────────────────────────────────── */
 function SetupGuide() {
@@ -191,7 +192,10 @@ export default function LoginPage() {
              style={{ background: 'radial-gradient(circle, #6366f1 0%, transparent 70%)' }} />
 
         <div className="relative z-10 w-full max-w-xs text-center">
-          <h1 className="text-3xl font-extrabold text-white mb-2 tracking-tight">CRM Pro</h1>
+          <div className="flex flex-col items-center mb-3">
+            <LogoMark size={64} className="mb-4" />
+            <h1 className="text-3xl font-extrabold text-white tracking-tight">DV<span className="bg-gradient-to-r from-indigo-300 to-sky-300 bg-clip-text text-transparent">Facture</span></h1>
+          </div>
           <p className="text-sm text-slate-300 mb-10 leading-relaxed font-medium">
             Gérez vos devis, factures et clients avec l'intelligence artificielle.
           </p>
@@ -220,7 +224,7 @@ export default function LoginPage() {
 
           {/* Logo mobile */}
           <div className="lg:hidden flex items-center gap-3 mb-8 justify-center">
-            <span className="text-lg font-extrabold text-slate-800 tracking-tight">CRM Pro</span>
+            <Logo size={40} />
           </div>
 
           {!isSupabaseConfigured ? (
