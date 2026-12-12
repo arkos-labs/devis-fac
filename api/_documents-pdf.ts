@@ -40,12 +40,19 @@ export async function genererPdfDocument(
   if (!(parametres.data as ParametresCompte).siret) return { ok: false, erreur: 'SIRET manquant (Paramètres).' }
   if (type === 'facture' && !(doc as Facture).date_echeance) return { ok: false, erreur: "Date d'échéance manquante sur la facture." }
 
+  // Avoir : référence de la facture annulée (obligatoire en Factur-X)
+  const origineId = type === 'facture' ? (doc as Facture).avoir_de_facture_id : null
+  const origine = origineId
+    ? await db.from('factures').select('numero, date_creation').eq('id', origineId).eq('user_id', userId).maybeSingle()
+    : null
+
   const res = await generateDownloadableDocument({
     document: doc as Devis | Facture,
     type,
     lignes: (lignes.data ?? []) as LignePrestation[],
     client: client.data as Client,
     parametres: parametres.data as ParametresCompte,
+    factureOrigine: origine?.data ?? null,
   })
   const bytes = new Uint8Array(await res.blob.arrayBuffer())
   return { ok: true, bytes, filename: res.filename, numero: doc.numero as string, facturX: res.isFacturX }

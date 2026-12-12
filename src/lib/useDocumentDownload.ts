@@ -30,12 +30,19 @@ export function useDocumentDownload() {
     if (!parametres) throw new Error('Paramètres du compte manquants')
     if (!client) throw new Error('Client introuvable')
 
+    // Avoir : référence de la facture annulée (obligatoire en Factur-X)
+    const origineId = type === 'facture' ? (document as Facture).avoir_de_facture_id : null
+    const { data: factureOrigine } = origineId
+      ? await supabase.from('factures').select('numero, date_creation').eq('id', origineId).maybeSingle()
+      : { data: null }
+
     return generateDownloadableDocument({
       document,
       type,
       lignes: (lignes ?? []) as LignePrestation[],
       client: client as Client,
       parametres: parametres as ParametresCompte,
+      factureOrigine,
     })
   }
 

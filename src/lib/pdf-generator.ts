@@ -3,9 +3,10 @@
 // Utilisé pour les devis (PDF simple) et factures (base du PDF
 // Factur-X avant embarquement du XML).
 // ============================================================
-import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib'
+import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib'
 import type { Devis, Facture, LignePrestation, Client, ParametresCompte } from '../types/database'
 import { formatEuros, formatDateLong } from './utils.js'
+import { calculTotaux, typeDocumentFacturX } from './facturx-xml.js'
 
 const PAGE_W = 595.28 // A4 pt
 const PAGE_H = 841.89
@@ -28,12 +29,28 @@ function ensureSpace(ctx: Ctx, needed: number) {
   if (ctx.y - needed < MARGIN) newPage(ctx)
 }
 
-// La police standard (WinAnsi) ne couvre que Latin-1 : on retire les emojis/symboles
-// exotiques que des champs libres (notes, mentions légales...) pourraient contenir,
-// plutôt que de planter la génération du PDF.
+// La police intégrée (Inter, caractères latins) ne contient pas tous les
+// symboles : on remplace les variantes courantes puis on retire les caractères
+// absents (emojis…). PDF/A interdit d'afficher un glyphe manquant (.notdef).
+let supportedChars: Set<number> | null = null
+const REMPLACEMENTS: Record<string, string> = { '\u00A0': ' ', '\u202F': ' ', '\u2009': ' ', '\t': ' ' }
 function sanitizeForPdf(str: string | null | undefined): string {
   if (!str) return ''
-  return Array.from(str).map(ch => (ch.codePointAt(0)! <= 0xff ? ch : '')).join('')
+  return Array.from(str.normalize('NFC'))
+    .map(ch => REMPLACEMENTS[ch] ?? ch)
+    .map(ch => (supportedChars && !supportedChars.has(ch.codePointAt(0)!) ? '' : ch))
+    .join('')
+}
+
+// Polices intégrées au PDF (obligatoire en PDF/A-3, donc en Factur-X).
+async function embedFonts(doc: PDFDocument) {
+  const [assets, { default: fontkit }] = await Promise.all([import('./pdfa-assets.js'), import('@pdf-lib/fontkit')])
+  doc.registerFontkit(fontkit)
+  const font = await doc.embedFont(assets.interRegular(), { subset: false })
+  const fontBold = await doc.embedFont(assets.interBold(), { subset: false })
+  const regularSet = new Set(font.getCharacterSet())
+  supportedChars = new Set(fontBold.getCharacterSet().filter(c => regularSet.has(c)))
+  return { font, fontBold }
 }
 
 function text(ctx: Ctx, str: string | null | undefined, x: number, size = 10, bold = false, color = rgb(0.1, 0.1, 0.12)) {
@@ -105,12 +122,12 @@ async function embedImage(doc: PDFDocument, url: string | null) {
 
 export async function generateDocumentPdf({ document, type, lignes, client, parametres }: PdfGenInput): Promise<Uint8Array> {
   const doc = await PDFDocument.create()
-  const font = await doc.embedFont(StandardFonts.Helvetica)
-  const fontBold = await doc.embedFont(StandardFonts.HelveticaBold)
+  const { font, fontBold } = await embedFonts(doc)
   const ctx: Ctx = { doc, page: doc.addPage([PAGE_W, PAGE_H]), font, fontBold, y: PAGE_H - MARGIN }
 
   const isDevis = type === 'devis'
-  const titre = isDevis ? 'DEVIS' : 'FACTURE'
+  const typeFacture = isDevis ? null : typeDocumentFacturX(document as Facture, lignes)
+  const titre = isDevis ? 'DEVIS' : typeFacture === '381' ? 'AVOIR' : typeFacture === '386' ? "FACTURE D'ACOMPTE" : 'FACTURE'
 
   // ── En-tête ──────────────────────────────────────────────
   const logo = await embedImage(doc, parametres.logo_url)
@@ -176,6 +193,10 @@ export async function generateDocumentPdf({ document, type, lignes, client, para
     text(ctx, document.titre, MARGIN, 13, true, rgb(0.09, 0.25, 0.55))
     ctx.y -= 22
   }
+  if (typeFacture === '381' && document.notes_client) {
+    text(ctx, document.notes_client, MARGIN, 10, true, rgb(0.45, 0.2, 0.6))
+    ctx.y -= 20
+  }
 
   // ── Tableau des prestations ──────────────────────────────
   const colDesc = MARGIN
@@ -192,12 +213,10 @@ export async function generateDocumentPdf({ document, type, lignes, client, para
   ctx.y -= 16
 
   const descWidth = colQte - colDesc - 10
-  let totalHT = 0
   for (const l of [...lignes].sort((a, b) => a.ordre - b.ordre)) {
     const descLines = wrapText(ctx.fontBold, l.description, descWidth, 10)
     const detailLines = l.detail ? wrapText(ctx.font, l.detail, descWidth, 8) : []
     ensureSpace(ctx, 20 + descLines.length * 13 + detailLines.length * 14)
-    totalHT += l.montant_ligne
 
     text(ctx, descLines[0], colDesc, 10, true)
     text(ctx, `${l.quantite} ${l.unite !== 'forfait' ? l.unite : ''}`.trim(), colQte, 9)
@@ -220,9 +239,8 @@ export async function generateDocumentPdf({ document, type, lignes, client, para
   // ── Totaux ────────────────────────────────────────────────
   ensureSpace(ctx, 90)
   const assujetti = parametres.assujetti_tva
-  const tauxTva = assujetti ? parametres.taux_tva : 0
-  const totalTVA = assujetti ? totalHT * (tauxTva / 100) : 0
-  const totalTTC = totalHT + totalTVA
+  // Mêmes arrondis que le XML Factur-X (totaux identiques au centime près)
+  const { tauxTva, totalHT, totalTVA, totalTTC } = calculTotaux(lignes, parametres)
 
   const totX = PAGE_W - MARGIN - 180
   text(ctx, 'Total HT', totX, 10); text(ctx, formatEuros(totalHT), colTotal, 10, true)
