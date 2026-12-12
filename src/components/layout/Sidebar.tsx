@@ -1,7 +1,7 @@
 import { NavLink, useNavigate } from 'react-router-dom'
 import {
   BarChart2, BookUser, ScrollText, BadgeEuro,
-  SlidersHorizontal, LogOut, Sparkles, X, CreditCard, Search
+  SlidersHorizontal, LogOut, X, CreditCard, Search
 } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { cn } from '@/lib/utils'
@@ -95,17 +95,6 @@ export default function Sidebar({ onClose }: SidebarProps) {
         <p className="text-[10px] font-bold text-slate-400 uppercase tracking-[0.15em] px-3 mt-6 mb-1.5">Compte</p>
         {NAV_ACCOUNT.map(item => <NavItem key={item.to} {...item} onClick={onClose} />)}
 
-        <button
-          onClick={() => { onClose(); navigate('/devis') }}
-          className="group relative overflow-hidden mt-6 mb-4 p-4 rounded-2xl text-left bg-gradient-to-br from-slate-900 via-indigo-950 to-indigo-800 shadow-xl shadow-indigo-900/20"
-        >
-          <div className="pointer-events-none absolute -top-10 -right-10 w-28 h-28 rounded-full bg-sky-400/30 blur-2xl group-hover:bg-sky-400/50 transition-colors" />
-          <span className="relative inline-flex items-center justify-center w-8 h-8 rounded-lg bg-white/10 ring-1 ring-white/20 mb-3">
-            <Sparkles size={15} className="text-sky-300" />
-          </span>
-          <p className="relative text-sm font-bold text-white">Devis par IA</p>
-          <p className="relative text-[11px] text-indigo-200/80 mt-0.5 leading-snug">Décrivez la prestation, le devis se rédige tout seul.</p>
-        </button>
       </nav>
 
       <div className="p-3 border-t border-slate-200/70">
